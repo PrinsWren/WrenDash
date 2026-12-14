@@ -2,47 +2,171 @@ import { googleAuth } from '../auth.js';
 import { extensionBridge } from '../bridge.js';
 import { escapeHtml, showToast } from '../utils.js';
 
+const INITIAL_VISIBLE = 10;
+const SHOW_MORE_STEP = 15;
+
 export class KeepWidget {
   constructor({ openSettings, openKeepSetup }) {
     this.openKeepSetup = openKeepSetup || openSettings;
 
     this.extNotes = [];
+    this.extLabels = [];
     this.extMeta = null;
+    this.activeLabel = '';
+    this.visibleLimit = INITIAL_VISIBLE;
+    this.hasMoreRemote = false;
     this.isSyncing = false;
+    this.isCreating = false;
+    this.composerChecklist = false;
     this.filterText = '';
 
     this.bannerEl = document.getElementById('keep-status-banner');
     this.contentEl = document.getElementById('keep-content');
     this.badge = document.getElementById('badge-keep');
+    this.labelSelect = document.getElementById('keep-label-select');
+    this.addTriggerBtn = document.getElementById('keep-add-trigger');
+    this.addForm = document.getElementById('add-keep-form');
+    this.titleInput = document.getElementById('keep-new-title');
+    this.bodyInput = document.getElementById('keep-new-body');
+    this.typeToggleBtn = document.getElementById('keep-type-toggle');
+    this.cancelAddBtn = document.getElementById('cancel-add-keep');
+    this.saveBtn = document.getElementById('save-keep-btn');
 
     this._bindControls();
     this._subscribeBridge();
   }
 
-  _triggerSync(toastMsg = null) {
+  _triggerSync({ toastMsg = null, deep = false } = {}) {
     this.isSyncing = true;
     this.render();
     if (toastMsg) showToast(toastMsg);
-    extensionBridge.syncKeep({ background: true, email: googleAuth.userEmail || '' });
+    extensionBridge.syncKeep({
+      background: true,
+      email: googleAuth.userEmail || '',
+      label: this.activeLabel || '',
+      deep,
+    });
+  }
+
+  _showAddForm(show) {
+    this.addForm?.classList.toggle('hidden', !show);
+    this.addTriggerBtn?.classList.toggle('hidden', show || !extensionBridge.connected);
+    if (show) {
+      this.titleInput?.focus();
+    } else {
+      if (this.titleInput) this.titleInput.value = '';
+      if (this.bodyInput) {
+        this.bodyInput.value = '';
+        this.bodyInput.rows = 2;
+        this.bodyInput.placeholder = 'Take a note…';
+      }
+      this.composerChecklist = false;
+      if (this.typeToggleBtn) {
+        this.typeToggleBtn.dataset.checklist = 'false';
+        this.typeToggleBtn.textContent = '☐ List';
+      }
+    }
   }
 
   _bindControls() {
     document.getElementById('keep-sync-btn')?.addEventListener('click', () => {
       if (extensionBridge.connected) {
-        this._triggerSync('Syncing Google Keep in background…');
+        this._triggerSync({ toastMsg: 'Syncing Google Keep in background…' });
       } else {
         this.openKeepSetup?.();
       }
     });
 
+    this.labelSelect?.addEventListener('change', () => {
+      this.activeLabel = this.labelSelect.value || '';
+      this.visibleLimit = INITIAL_VISIBLE;
+      if (extensionBridge.connected) {
+        this._triggerSync();
+      } else {
+        this.render();
+      }
+    });
+
+    this.addTriggerBtn?.addEventListener('click', () => {
+      this._showAddForm(true);
+    });
+
+    this.cancelAddBtn?.addEventListener('click', () => {
+      this._showAddForm(false);
+    });
+
+    this.typeToggleBtn?.addEventListener('click', () => {
+      this.composerChecklist = !this.composerChecklist;
+      this.typeToggleBtn.dataset.checklist = String(this.composerChecklist);
+      this.typeToggleBtn.textContent = this.composerChecklist ? '☑ List' : '☐ List';
+      if (this.bodyInput) {
+        this.bodyInput.placeholder = this.composerChecklist
+          ? 'One checklist item per line…'
+          : 'Take a note…';
+        this.bodyInput.rows = this.composerChecklist ? 3 : 2;
+        this.bodyInput.focus();
+      }
+    });
+
+    this.addForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (this.isCreating) return;
+      const title = (this.titleInput?.value || '').trim();
+      const body = (this.bodyInput?.value || '').trim();
+      if (!title && !body) return;
+      if (!extensionBridge.connected) {
+        this.openKeepSetup?.();
+        return;
+      }
+
+      this.isCreating = true;
+      if (this.saveBtn) {
+        this.saveBtn.disabled = true;
+        this.saveBtn.textContent = 'Saving…';
+      }
+      showToast('Saving note to Google Keep…');
+      extensionBridge.createKeepNote({
+        title,
+        body,
+        checklist: this.composerChecklist,
+        label: this.activeLabel || '',
+        email: googleAuth.userEmail || '',
+      });
+    });
+
     const handleActionClick = (e) => {
+      const openBtn = e.target.closest('button[data-open-note-idx]');
+      if (openBtn) {
+        const idx = Number(openBtn.dataset.openNoteIdx);
+        const note = this._lastDisplayedNotes?.[idx];
+        if (note) {
+          const snippet = note.checklist?.length
+            ? note.checklist[0]?.text || ''
+            : (note.body || '').split('\n')[0] || '';
+          extensionBridge.openKeepNote({
+            keepId: note.keepId || null,
+            isChecklist: Boolean(note.checklist?.length),
+            title: note.title || '',
+            snippet,
+            email: googleAuth.userEmail || '',
+          });
+        }
+        return;
+      }
+
       const btn = e.target.closest('button[data-keep-action]');
       if (!btn) return;
       const action = btn.dataset.keepAction;
       if (action === 'sync-extension') {
-        this._triggerSync('Syncing Google Keep in background…');
+        this._triggerSync({ toastMsg: 'Syncing Google Keep in background…' });
       } else if (action === 'open-keep-setup') {
         this.openKeepSetup?.();
+      } else if (action === 'show-more') {
+        this.visibleLimit += SHOW_MORE_STEP;
+        this.render();
+      } else if (action === 'load-more-remote') {
+        this.visibleLimit += SHOW_MORE_STEP;
+        this._triggerSync({ toastMsg: 'Loading more notes from Google Keep…', deep: true });
       }
     };
 
@@ -60,9 +184,48 @@ export class KeepWidget {
         this.isSyncing = false;
         this.extNotes = msg.payload?.notes || [];
         this.extMeta = msg.payload || null;
+        this.hasMoreRemote = Boolean(msg.payload?.hasMore);
+        const incomingLabels = msg.payload?.labels || [];
+        const fromNotes = this.extNotes.flatMap((n) => n.labels || []);
+        this.extLabels = Array.from(new Set([...this.extLabels, ...incomingLabels, ...fromNotes])).sort((a, b) =>
+          a.localeCompare(b)
+        );
+        this._renderLabelSelector();
+      }
+      if (msg.type === 'KEEP_CREATE_RESULT') {
+        this.isCreating = false;
+        if (this.saveBtn) {
+          this.saveBtn.disabled = false;
+          this.saveBtn.textContent = 'Save';
+        }
+        if (msg.payload?.ok) {
+          this._showAddForm(false);
+          showToast('Note saved to Google Keep');
+        } else {
+          showToast(msg.payload?.error || 'Could not save note in Google Keep');
+        }
       }
       this.render();
     });
+  }
+
+  _renderLabelSelector() {
+    if (!this.labelSelect) return;
+    if (!extensionBridge.connected || !this.extLabels.length) {
+      this.labelSelect.classList.add('hidden');
+      this.labelSelect.innerHTML = '';
+      return;
+    }
+
+    this.labelSelect.classList.remove('hidden');
+    const options = [
+      `<option value="" ${this.activeLabel === '' ? 'selected' : ''}>All notes</option>`,
+      ...this.extLabels.map(
+        (lbl) =>
+          `<option value="${escapeHtml(lbl)}" ${this.activeLabel === lbl ? 'selected' : ''}>${escapeHtml(lbl)}</option>`
+      ),
+    ];
+    this.labelSelect.innerHTML = options.join('');
   }
 
   setFilter(text) {
@@ -101,9 +264,13 @@ export class KeepWidget {
 
   render() {
     this._renderBanner();
+    this._renderLabelSelector();
 
     if (!extensionBridge.connected) {
       this.badge.textContent = '0';
+      this.addTriggerBtn?.classList.add('hidden');
+      this.addForm?.classList.add('hidden');
+      this._lastDisplayedNotes = [];
       this.contentEl.innerHTML = `
         <div class="keep-install-note">
           <div class="keep-install-title">Google Keep Sync</div>
@@ -118,7 +285,18 @@ export class KeepWidget {
       return;
     }
 
+    // Show collapsible "+ Add a note" button when form is closed
+    if (this.addForm?.classList.contains('hidden')) {
+      this.addTriggerBtn?.classList.remove('hidden');
+    }
+
     const visible = this.extNotes.filter((n) => {
+      if (this.activeLabel) {
+        const hasLbl = (n.labels || []).some((l) => l.toLowerCase() === this.activeLabel.toLowerCase());
+        const syncedForActiveLabel =
+          (this.extMeta?.activeLabel || '').toLowerCase() === this.activeLabel.toLowerCase();
+        if (!hasLbl && !syncedForActiveLabel) return false;
+      }
       if (!this.filterText) return true;
       const cl = (n.checklist || []).map((c) => c.text).join(' ');
       const hay = `${n.title || ''} ${n.body || ''} ${cl} ${(n.labels || []).join(' ')}`.toLowerCase();
@@ -128,18 +306,25 @@ export class KeepWidget {
     this.badge.textContent = String(visible.length);
 
     if (!visible.length) {
+      this._lastDisplayedNotes = [];
       this.contentEl.innerHTML = `<div class="empty-state">${
         this.isSyncing
           ? 'Syncing Google Keep notes…'
           : this.filterText
           ? 'No matching Keep notes.'
+          : this.activeLabel
+          ? `No notes in "${escapeHtml(this.activeLabel)}".`
           : 'No Google Keep notes found yet — click Sync to refresh.'
       }</div>`;
       return;
     }
 
-    this.contentEl.innerHTML = visible
-      .map((n) => {
+    const shown = visible.slice(0, this.visibleLimit);
+    this._lastDisplayedNotes = shown;
+    const remaining = visible.length - shown.length;
+
+    const cardsHtml = shown
+      .map((n, idx) => {
         const checklistHtml = n.checklist?.length
           ? `<ul class="keep-checklist">${n.checklist
               .map(
@@ -158,15 +343,26 @@ export class KeepWidget {
               .join('')}</div>`
           : '';
 
+        const headerTitle = n.title || (n.pinned ? 'Pinned Note' : '');
+
         return `
           <div class="keep-note" data-tint="${escapeHtml(n.tint || 'default')}">
-            ${
-              n.title || n.pinned
-                ? `<div class="keep-note-head">
-                    <div class="keep-note-title">${escapeHtml(n.title || 'Pinned Note')}</div>
-                  </div>`
-                : ''
-            }
+            <div class="keep-note-head">
+              <div class="keep-note-title">${escapeHtml(headerTitle)}</div>
+              <button
+                type="button"
+                class="icon-btn-xs keep-note-open"
+                data-open-note-idx="${idx}"
+                title="Open this note in Google Keep"
+                aria-label="Open this note in Google Keep"
+              >
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <line x1="10" y1="14" x2="21" y2="3"></line>
+                </svg>
+              </button>
+            </div>
             ${n.body ? `<div class="keep-note-body">${escapeHtml(n.body)}</div>` : ''}
             ${checklistHtml}
             ${labelsHtml}
@@ -174,5 +370,28 @@ export class KeepWidget {
         `;
       })
       .join('');
+
+    let footerHtml = '';
+    if (remaining > 0) {
+      footerHtml = `
+        <div class="keep-show-more">
+          <button type="button" class="btn btn-subtle btn-xs" data-keep-action="show-more">
+            Show more (${remaining} more)
+          </button>
+        </div>
+      `;
+    } else if (this.hasMoreRemote && !this.filterText) {
+      footerHtml = `
+        <div class="keep-show-more">
+          <button type="button" class="btn btn-subtle btn-xs" data-keep-action="load-more-remote" ${
+            this.isSyncing ? 'disabled' : ''
+          }>
+            ${this.isSyncing ? 'Loading older notes…' : 'Load older notes from Keep'}
+          </button>
+        </div>
+      `;
+    }
+
+    this.contentEl.innerHTML = `${cardsHtml}${footerHtml}`;
   }
 }

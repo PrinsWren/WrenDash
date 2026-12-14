@@ -1355,6 +1355,64 @@ code {
   gap: 8px;
 }
 
+.keep-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+.keep-add-form input,
+.keep-add-form textarea {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  outline: none;
+  resize: none;
+}
+.keep-add-form input {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.keep-add-form textarea {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.keep-add-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.keep-add-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.keep-note-open {
+  opacity: 0.65;
+  flex-shrink: 0;
+  transition: opacity var(--transition), background var(--transition), color var(--transition);
+}
+.keep-note:hover .keep-note-open {
+  opacity: 1;
+}
+
+.keep-show-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 6px;
+  flex-shrink: 0;
+}
+
 .keep-install-note {
   margin: auto 0;
   padding: 18px 14px;

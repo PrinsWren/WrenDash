@@ -343,6 +343,7 @@
               <span class="pill-count" id="badge-keep">0</span>
             </div>
             <div class="panel-actions" data-stop-collapse>
+              <select id="keep-label-select" class="select-sm hidden" aria-label="Filter Keep notes by label"></select>
               <button id="keep-sync-btn" class="icon-btn-xs" title="Sync Keep" aria-label="Sync Keep">
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
@@ -361,6 +362,28 @@
 
           <div class="panel-body">
             <div id="keep-status-banner" class="bridge-status hidden"></div>
+
+            <button type="button" id="keep-add-trigger" class="task-add-trigger hidden">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                <circle cx="12" cy="12" r="9"></circle>
+                <line x1="12" y1="8" x2="12" y2="16"></line>
+                <line x1="8" y1="12" x2="16" y2="12"></line>
+              </svg>
+              <span>Add a note</span>
+            </button>
+
+            <form id="add-keep-form" class="keep-add-form hidden">
+              <input id="keep-new-title" type="text" placeholder="Title" autocomplete="off" />
+              <textarea id="keep-new-body" rows="2" placeholder="Take a note…"></textarea>
+              <div class="keep-add-footer">
+                <button type="button" id="keep-type-toggle" class="btn btn-subtle btn-xs" data-checklist="false" title="Toggle checklist mode">☐ List</button>
+                <div class="keep-add-btns">
+                  <button type="button" id="cancel-add-keep" class="btn btn-subtle btn-xs">Cancel</button>
+                  <button type="submit" id="save-keep-btn" class="btn btn-primary btn-xs">Save</button>
+                </div>
+              </div>
+            </form>
+
             <div id="keep-content" class="side-list keep-side-list"></div>
           </div>
         </section>

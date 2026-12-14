@@ -4,6 +4,16 @@
 (() => {
   const APP_SOURCE = 'daily-dashboard-app';
   const EXT_SOURCE = 'daily-dashboard-extension';
+
+  function isContextValid() {
+    try {
+      return Boolean(chrome?.runtime?.id);
+    } catch {
+      return false;
+    }
+  }
+
+  if (!isContextValid()) return;
   const VERSION = chrome.runtime.getManifest().version;
 
   function postToPage(type, payload = {}) {
@@ -18,47 +28,69 @@
     );
   }
 
-  // Prevent duplicate listeners if programmatically injected right after install/reload
-  if (window.__wrendashBridgeLoaded === VERSION) {
+  // Prevent duplicate listeners within the same extension instance
+  if (window.__wrendashBridgeInstanceId === chrome.runtime.id) {
     postToPage('PONG', { version: VERSION });
     return;
   }
-  window.__wrendashBridgeLoaded = VERSION;
+  window.__wrendashBridgeInstanceId = chrome.runtime.id;
 
-  // Listen for requests from the dashboard page
-  window.addEventListener('message', (event) => {
+  function onPageMessage(event) {
     if (event.source !== window) return;
     const msg = event.data;
     if (!msg || msg.source !== APP_SOURCE) return;
 
-    if (msg.type === 'PING') {
-      postToPage('PONG', { version: VERSION });
-      chrome.runtime.sendMessage({ type: 'DASHBOARD_HELLO' }, () => {
-        void chrome.runtime.lastError;
-      });
+    // If this extension was reloaded/updated, silently detach this stale listener instead of throwing
+    if (!isContextValid()) {
+      window.removeEventListener('message', onPageMessage);
       return;
     }
 
-    chrome.runtime.sendMessage(
-      { type: msg.type, payload: msg.payload || {} },
-      (response) => {
-        if (chrome.runtime.lastError) return;
-        if (response && response.replyType) {
-          postToPage(response.replyType, response.payload);
-        }
+    if (msg.type === 'PING') {
+      postToPage('PONG', { version: VERSION });
+      try {
+        chrome.runtime.sendMessage({ type: 'DASHBOARD_HELLO' }, () => {
+          void chrome.runtime.lastError;
+        });
+      } catch {
+        window.removeEventListener('message', onPageMessage);
       }
-    );
-  });
+      return;
+    }
+
+    try {
+      chrome.runtime.sendMessage(
+        { type: msg.type, payload: msg.payload || {} },
+        (response) => {
+          if (chrome.runtime.lastError) return;
+          if (response && response.replyType) {
+            postToPage(response.replyType, response.payload);
+          }
+        }
+      );
+    } catch {
+      window.removeEventListener('message', onPageMessage);
+    }
+  }
+
+  window.addEventListener('message', onPageMessage);
 
   // Listen for push updates from the extension service worker
-  chrome.runtime.onMessage.addListener((message) => {
-    if (!message || !message.pushType) return;
-    postToPage(message.pushType, message.payload);
-  });
+  try {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (!isContextValid()) return;
+      if (!message || !message.pushType) return;
+      postToPage(message.pushType, message.payload);
+    });
+  } catch {
+    // Ignore if context already invalidated
+  }
 
   // Announce availability immediately once DOM is ready
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => postToPage('PONG', { version: VERSION }));
+    document.addEventListener('DOMContentLoaded', () => {
+      if (isContextValid()) postToPage('PONG', { version: VERSION });
+    });
   } else {
     postToPage('PONG', { version: VERSION });
   }

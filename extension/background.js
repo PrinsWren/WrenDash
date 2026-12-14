@@ -1,6 +1,6 @@
-// Daily Hub Companion Extension v1.2.0 — Background Google Keep Sync
-// 1. Auto-injects dashboard-bridge.js into already-open dashboard tabs on install/reload (no refresh needed).
-// 2. Syncs Keep via: open Keep tab -> fast HTML preload fetch -> silent auto-closing background tab scrape.
+// Daily Hub Companion Extension v1.3.0 — Background Google Keep Sync
+// - Auto-injects dashboard-bridge.js into already-open dashboard tabs on install/reload (no refresh needed).
+// - Scrapes full note list (with scroll), labels, direct note opening, and creating new Keep notes.
 
 const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
 
@@ -19,7 +19,7 @@ const KEEP_COLOR_MAP = {
   GRAY: 'default',
 };
 
-let latestKeep = { notes: [], sourceMode: 'background-fetch', updatedAt: null };
+let latestKeep = { notes: [], labels: [], hasMore: false, sourceMode: 'background-fetch', updatedAt: null };
 let inFlightSync = null;
 
 function sleep(ms) {
@@ -67,105 +67,30 @@ async function broadcastToDashboards(pushType, payload) {
   }
 }
 
-function decodeJsQuotedString(raw) {
-  return raw.replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|['"\\bfnrtv])/g, (_, esc) => {
-    if (esc.startsWith('x')) return String.fromCharCode(parseInt(esc.slice(1), 16));
-    if (esc.startsWith('u')) return String.fromCharCode(parseInt(esc.slice(1), 16));
-    const map = { "'": "'", '"': '"', '\\': '\\', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
-    return map[esc] ?? esc;
-  });
+function buildKeepUrl({ email = '', hash = '' } = {}) {
+  const base = email
+    ? `https://keep.google.com/?authuser=${encodeURIComponent(email)}`
+    : 'https://keep.google.com/u/0/';
+  return hash ? `${base}${hash}` : base;
 }
 
-function parseKeepPreloadHtml(html) {
-  const chunks = [];
-  const patterns = [
-    /loadChunk\(JSON\.parse\('((?:[^'\\]|\\.)*)'\)/g,
-    /loadChunk\(JSON\.parse\("((?:[^"\\]|\\.)*)"\)/g,
-  ];
-  for (const regex of patterns) {
-    let match;
-    while ((match = regex.exec(html)) !== null) {
-      try {
-        const parsed = JSON.parse(decodeJsQuotedString(match[1]));
-        if (Array.isArray(parsed)) chunks.push(...parsed);
-      } catch {
-        // Skip malformed chunk
-      }
-    }
-  }
-  if (!chunks.length) return [];
-
-  const childrenByParent = new Map();
-  for (const node of chunks) {
-    if (!node || typeof node !== 'object' || !node.id) continue;
-    if (node.parentId) {
-      if (!childrenByParent.has(node.parentId)) childrenByParent.set(node.parentId, []);
-      childrenByParent.get(node.parentId).push(node);
-    }
-  }
-
-  const notes = [];
-  for (const node of chunks) {
-    if (!node || typeof node !== 'object' || node.parentId !== 'root') continue;
-    if (node.isArchived) continue;
-    if (node.timestamps?.trashed && node.timestamps.trashed !== '1970-01-01T00:00:00.000Z') continue;
-
-    const children = (childrenByParent.get(node.id) || []).sort(
-      (a, b) => Number(b.sortValue || 0) - Number(a.sortValue || 0)
-    );
-
-    const isChecklist = node.type === 'LIST';
-    let bodyText = '';
-    let checklist = null;
-
-    if (isChecklist) {
-      checklist = children
-        .filter((c) => c.text && c.text.trim())
-        .map((c) => ({
-          text: c.text.trim(),
-          checked: Boolean(c.isChecked),
-          nested: Boolean(c.superListItemId),
-        }));
-    } else {
-      bodyText = children.map((c) => c.text || '').filter(Boolean).join('\n').trim();
-    }
-
-    const title = (node.title || '').trim();
-    if (!title && !bodyText && !(checklist && checklist.length)) continue;
-
-    notes.push({
-      id: node.id,
-      title,
-      body: bodyText,
-      checklist: checklist && checklist.length ? checklist : null,
-      pinned: Boolean(node.isPinned),
-      tint: KEEP_COLOR_MAP[node.color] || 'default',
-      labels: [],
-      sortValue: Number(node.sortValue || 0),
-    });
-  }
-
-  notes.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.sortValue - a.sortValue));
-  return notes.slice(0, 40);
-}
-
-async function scrapeTabById(tabId) {
+async function ensureScraperAndMessage(tabId, type, payload = {}) {
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ['keep-scraper.js'],
     });
   } catch {
-    // Content script may already be active
+    // Content script may already be injected
   }
   return new Promise((resolve) => {
-    chrome.tabs.sendMessage(tabId, { type: 'SCRAPE_KEEP_DOM' }, (res) => {
+    chrome.tabs.sendMessage(tabId, { type, payload }, (res) => {
       resolve(chrome.runtime.lastError ? null : res || null);
     });
   });
 }
 
-function waitForTabComplete(tabId, timeoutMs = 10000) {
+function waitForTabComplete(tabId, timeoutMs = 12000) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (tab) => {
@@ -190,53 +115,70 @@ function waitForTabComplete(tabId, timeoutMs = 10000) {
       }
     }, timeoutMs);
 
-    chrome.tabs.get(tabId).then((tab) => {
-      if (tab?.status === 'complete') done(tab);
-    }).catch(() => {});
+    chrome.tabs
+      .get(tabId)
+      .then((tab) => {
+        if (tab?.status === 'complete') done(tab);
+      })
+      .catch(() => {});
   });
 }
 
-async function syncViaSilentBackgroundTab(keepUrl) {
+async function waitForKeepNotesReady(tabId, activeLabelFilter = '') {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const res = await ensureScraperAndMessage(tabId, 'SCRAPE_KEEP_DOM', {
+      scroll: false,
+      activeLabelFilter,
+    });
+    if ((res?.notes?.length || 0) > 0) {
+      await sleep(350);
+      return true;
+    }
+    await sleep(350);
+  }
+  return false;
+}
+
+async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false } = {}) {
+  const hash = label ? `#label/${encodeURIComponent(label)}` : '#home';
+  const keepUrl = buildKeepUrl({ email, hash });
   let tempTab = null;
+
   try {
     tempTab = await chrome.tabs.create({ url: keepUrl, active: false });
-    if (!tempTab?.id) return { notes: [], error: 'Could not open background Keep sync tab.' };
+    if (!tempTab?.id) return { notes: [], labels: [], error: 'Could not open background Keep sync tab.' };
 
     const loaded = await waitForTabComplete(tempTab.id, 12000);
-    const finalUrl = loaded?.url || '';
-    if (finalUrl.includes('accounts.google.com')) {
+    if ((loaded?.url || '').includes('accounts.google.com')) {
       return {
         notes: [],
+        labels: [],
         error: 'Not signed in to Google Keep in this browser. Sign in to keep.google.com once, then retry.',
       };
     }
 
-    // Poll until Keep finishes hydrating notes into the DOM (up to ~7 seconds)
-    let bestNotes = [];
-    for (let attempt = 0; attempt < 18; attempt++) {
-      const res = await scrapeTabById(tempTab.id);
-      const count = res?.notes?.length || 0;
-      if (count > 0) {
-        bestNotes = res.notes;
-        // Wait one extra tick so any remaining initial note cards finish rendering
-        await sleep(500);
-        const second = await scrapeTabById(tempTab.id);
-        if ((second?.notes?.length || 0) >= bestNotes.length) {
-          bestNotes = second.notes;
-        }
-        break;
-      }
-      await sleep(400);
-    }
+    await waitForKeepNotesReady(tempTab.id, label);
 
+    const res = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
+      scroll: true,
+      maxScrollSteps: deep ? 24 : 8,
+      activeLabelFilter: label,
+    });
+
+    const notes = res?.notes || [];
+    const labels = res?.labels || [];
     return {
-      notes: bestNotes,
-      error: bestNotes.length
+      notes,
+      labels,
+      hasMore: Boolean(res?.hasMore),
+      error: notes.length
         ? null
-        : 'Keep loaded but no active notes were detected (make sure you are signed into the right Google account on keep.google.com).',
+        : label
+        ? `No notes found under label "${label}".`
+        : 'Keep loaded but no active notes were detected.',
     };
   } catch (err) {
-    return { notes: [], error: `Background Keep sync failed: ${err.message}` };
+    return { notes: [], labels: [], error: `Background Keep sync failed: ${err.message}` };
   } finally {
     if (tempTab?.id) {
       chrome.tabs.remove(tempTab.id).catch(() => {});
@@ -244,64 +186,47 @@ async function syncViaSilentBackgroundTab(keepUrl) {
   }
 }
 
-async function runSyncKeep(email = '') {
-  const keepUrl = email
-    ? `https://keep.google.com/?authuser=${encodeURIComponent(email)}`
-    : 'https://keep.google.com/u/0/';
-
-  // Tier 1: If user already has keep.google.com open, scrape it instantly
-  try {
-    const keepTabs = await chrome.tabs.query({ url: 'https://keep.google.com/*' });
-    if (keepTabs.length > 0 && keepTabs[0].id) {
-      const tabResult = await scrapeTabById(keepTabs[0].id);
-      if (tabResult?.notes?.length) {
-        latestKeep = { notes: tabResult.notes, sourceMode: 'open-tab', error: null, updatedAt: Date.now() };
-        await broadcastToDashboards('KEEP_DATA', latestKeep);
-        return latestKeep;
+async function runSyncKeep({ email = '', label = '', deep = false } = {}) {
+  // Tier 1: If user already has keep.google.com open on the home view (and no specific label/deep request), scrape it directly
+  if (!label && !deep) {
+    try {
+      const keepTabs = await chrome.tabs.query({ url: 'https://keep.google.com/*' });
+      if (keepTabs.length > 0 && keepTabs[0].id) {
+        const tabResult = await ensureScraperAndMessage(keepTabs[0].id, 'SCRAPE_KEEP_DOM', {
+          scroll: true,
+          maxScrollSteps: 8,
+          activeLabelFilter: '',
+        });
+        if (tabResult?.notes?.length) {
+          latestKeep = {
+            notes: tabResult.notes,
+            labels: tabResult.labels || latestKeep.labels || [],
+            hasMore: Boolean(tabResult.hasMore),
+            activeLabel: '',
+            sourceMode: 'open-tab',
+            error: null,
+            updatedAt: Date.now(),
+          };
+          await broadcastToDashboards('KEEP_DATA', latestKeep);
+          return latestKeep;
+        }
       }
+    } catch {
+      // Fall through to silent background tab
     }
-  } catch {
-    // Continue to Tier 2
   }
 
-  // Tier 2: Fast HTML preload fetch (zero tab creation if Google includes loadChunk in HTML)
-  try {
-    const resp = await fetch(keepUrl, {
-      credentials: 'include',
-      redirect: 'follow',
-    });
+  // Tier 2: Silent inactive background tab (captures full scrolled list + sidebar labels cleanly)
+  const silentRes = await syncViaSilentBackgroundTab({ email, label, deep });
+  const mergedLabels = Array.from(
+    new Set([...(latestKeep.labels || []), ...(silentRes.labels || [])])
+  ).sort((a, b) => a.localeCompare(b));
 
-    if (resp.url.includes('accounts.google.com')) {
-      latestKeep = {
-        notes: [],
-        sourceMode: 'background-fetch',
-        error: 'Not signed in to Google Keep in this browser. Sign in to keep.google.com once, then retry.',
-        updatedAt: Date.now(),
-      };
-      await broadcastToDashboards('KEEP_DATA', latestKeep);
-      return latestKeep;
-    }
-
-    const html = await resp.text();
-    const preloadNotes = parseKeepPreloadHtml(html);
-    if (preloadNotes.length > 0) {
-      latestKeep = {
-        notes: preloadNotes,
-        sourceMode: 'background-fetch',
-        error: null,
-        updatedAt: Date.now(),
-      };
-      await broadcastToDashboards('KEEP_DATA', latestKeep);
-      return latestKeep;
-    }
-  } catch {
-    // Fall through to Tier 3 silent background tab sync
-  }
-
-  // Tier 3: Silent inactive background tab scrape (handles dynamic JS/IndexedDB Keep rendering)
-  const silentRes = await syncViaSilentBackgroundTab(keepUrl);
   latestKeep = {
     notes: silentRes.notes || [],
+    labels: mergedLabels,
+    hasMore: Boolean(silentRes.hasMore),
+    activeLabel: label || '',
     sourceMode: 'silent-tab',
     error: silentRes.error || null,
     updatedAt: Date.now(),
@@ -310,13 +235,94 @@ async function runSyncKeep(email = '') {
   return latestKeep;
 }
 
-function syncKeepBackground(email = '') {
+function syncKeepBackground(opts = {}) {
   if (!inFlightSync) {
-    inFlightSync = runSyncKeep(email).finally(() => {
+    inFlightSync = runSyncKeep(opts).finally(() => {
       inFlightSync = null;
     });
   }
   return inFlightSync;
+}
+
+async function openNoteInKeep({ keepId = null, isChecklist = false, title = '', snippet = '', email = '' } = {}) {
+  if (keepId) {
+    const hash = `#${isChecklist ? 'LIST' : 'NOTE'}/${encodeURIComponent(keepId)}`;
+    await chrome.tabs.create({ url: buildKeepUrl({ email, hash }), active: true });
+    return { ok: true };
+  }
+
+  // Open Keep filtered to the note's title/snippet and auto-click the matching note card so it opens directly
+  const query = (title || snippet || '').trim().slice(0, 60);
+  const hash = query ? `#search/text=${encodeURIComponent(query)}` : '#home';
+  const tab = await chrome.tabs.create({ url: buildKeepUrl({ email, hash }), active: true });
+  if (tab?.id && query) {
+    await waitForTabComplete(tab.id, 10000);
+    await sleep(450);
+    await ensureScraperAndMessage(tab.id, 'OPEN_KEEP_NOTE_DOM', { title, snippet });
+  }
+  return { ok: true };
+}
+
+async function createNoteInKeep({ title = '', body = '', checklist = false, label = '', email = '' } = {}) {
+  const hash = label ? `#label/${encodeURIComponent(label)}` : '#home';
+  const keepUrl = buildKeepUrl({ email, hash });
+  let tempTab = null;
+
+  try {
+    tempTab = await chrome.tabs.create({ url: keepUrl, active: false });
+    if (!tempTab?.id) {
+      return { ok: false, error: 'Could not open background Keep tab to create note.' };
+    }
+
+    const loaded = await waitForTabComplete(tempTab.id, 12000);
+    if ((loaded?.url || '').includes('accounts.google.com')) {
+      return {
+        ok: false,
+        error: 'Not signed in to Google Keep in this browser. Sign in to keep.google.com once, then retry.',
+      };
+    }
+
+    await waitForKeepNotesReady(tempTab.id, label);
+    const created = await ensureScraperAndMessage(tempTab.id, 'CREATE_KEEP_NOTE_DOM', {
+      title,
+      body,
+      checklist,
+    });
+
+    if (!created?.ok) {
+      return { ok: false, error: created?.error || 'Could not save note in Google Keep.' };
+    }
+
+    // Re-scrape immediately so WrenDash updates with the freshly saved note
+    const scraped = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
+      scroll: true,
+      maxScrollSteps: 8,
+      activeLabelFilter: label,
+    });
+    if (scraped?.notes?.length) {
+      const mergedLabels = Array.from(
+        new Set([...(latestKeep.labels || []), ...(scraped.labels || [])])
+      ).sort((a, b) => a.localeCompare(b));
+      latestKeep = {
+        notes: scraped.notes,
+        labels: mergedLabels,
+        hasMore: Boolean(scraped.hasMore),
+        activeLabel: label || '',
+        sourceMode: 'silent-tab',
+        error: null,
+        updatedAt: Date.now(),
+      };
+      await broadcastToDashboards('KEEP_DATA', latestKeep);
+    }
+
+    return { ok: true, data: latestKeep };
+  } catch (err) {
+    return { ok: false, error: `Could not create Keep note: ${err.message}` };
+  } finally {
+    if (tempTab?.id) {
+      chrome.tabs.remove(tempTab.id).catch(() => {});
+    }
+  }
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -331,9 +337,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'SYNC_KEEP') {
-    const email = msg.payload?.email || '';
-    syncKeepBackground(email).then((data) => {
+    syncKeepBackground(msg.payload || {}).then((data) => {
       sendResponse({ replyType: 'KEEP_DATA', payload: data });
+    });
+    return true;
+  }
+
+  if (msg.type === 'OPEN_KEEP_NOTE') {
+    openNoteInKeep(msg.payload || {}).then((res) => {
+      sendResponse({ replyType: 'KEEP_OPEN_RESULT', payload: res });
+    });
+    return true;
+  }
+
+  if (msg.type === 'CREATE_KEEP_NOTE') {
+    createNoteInKeep(msg.payload || {}).then((res) => {
+      sendResponse({ replyType: 'KEEP_CREATE_RESULT', payload: res });
     });
     return true;
   }
