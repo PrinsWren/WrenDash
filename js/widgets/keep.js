@@ -2,8 +2,18 @@ import { googleAuth } from '../auth.js';
 import { extensionBridge } from '../bridge.js';
 import { escapeHtml, showToast } from '../utils.js';
 
-const INITIAL_VISIBLE = 10;
-const SHOW_MORE_STEP = 15;
+const INITIAL_VISIBLE = 6;
+const SHOW_MORE_STEP = 12;
+const MIN_EXT_VERSION = '1.4.0';
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
 
 export class KeepWidget {
   constructor({ openSettings, openKeepSetup }) {
@@ -14,7 +24,8 @@ export class KeepWidget {
     this.extMeta = null;
     this.activeLabel = '';
     this.visibleLimit = INITIAL_VISIBLE;
-    this.hasMoreRemote = false;
+    this.hasMoreRemote = true;
+    this.didDeepSync = false;
     this.isSyncing = false;
     this.isCreating = false;
     this.composerChecklist = false;
@@ -36,8 +47,14 @@ export class KeepWidget {
     this._subscribeBridge();
   }
 
+  _isExtensionOutdated() {
+    if (!extensionBridge.connected) return false;
+    return compareSemver(extensionBridge.version, MIN_EXT_VERSION) < 0;
+  }
+
   _triggerSync({ toastMsg = null, deep = false } = {}) {
     this.isSyncing = true;
+    if (deep) this.didDeepSync = true;
     this.render();
     if (toastMsg) showToast(toastMsg);
     extensionBridge.syncKeep({
@@ -80,6 +97,8 @@ export class KeepWidget {
     this.labelSelect?.addEventListener('change', () => {
       this.activeLabel = this.labelSelect.value || '';
       this.visibleLimit = INITIAL_VISIBLE;
+      this.didDeepSync = false;
+      this.hasMoreRemote = true;
       if (extensionBridge.connected) {
         this._triggerSync();
       } else {
@@ -184,7 +203,13 @@ export class KeepWidget {
         this.isSyncing = false;
         this.extNotes = msg.payload?.notes || [];
         this.extMeta = msg.payload || null;
-        this.hasMoreRemote = Boolean(msg.payload?.hasMore);
+        if (typeof msg.payload?.reachedEnd === 'boolean') {
+          this.hasMoreRemote = !msg.payload.reachedEnd;
+        } else if (typeof msg.payload?.hasMore === 'boolean') {
+          this.hasMoreRemote = msg.payload.hasMore;
+        } else {
+          this.hasMoreRemote = !this.didDeepSync;
+        }
         const incomingLabels = msg.payload?.labels || [];
         const fromNotes = this.extNotes.flatMap((n) => n.labels || []);
         this.extLabels = Array.from(new Set([...this.extLabels, ...incomingLabels, ...fromNotes])).sort((a, b) =>
@@ -211,7 +236,7 @@ export class KeepWidget {
 
   _renderLabelSelector() {
     if (!this.labelSelect) return;
-    if (!extensionBridge.connected || !this.extLabels.length) {
+    if (!extensionBridge.connected) {
       this.labelSelect.classList.add('hidden');
       this.labelSelect.innerHTML = '';
       return;
@@ -225,6 +250,9 @@ export class KeepWidget {
           `<option value="${escapeHtml(lbl)}" ${this.activeLabel === lbl ? 'selected' : ''}>${escapeHtml(lbl)}</option>`
       ),
     ];
+    if (!this.extLabels.length) {
+      options.push('<option value="" disabled>No labels found</option>');
+    }
     this.labelSelect.innerHTML = options.join('');
   }
 
@@ -255,6 +283,16 @@ export class KeepWidget {
       this.bannerEl.innerHTML = `
         <span>${escapeHtml(this.extMeta.error)}</span>
         <button type="button" class="btn btn-subtle btn-xs" data-keep-action="sync-extension">Retry</button>
+      `;
+      return;
+    }
+
+    if (this._isExtensionOutdated()) {
+      const cur = extensionBridge.version || 'old';
+      this.bannerEl.classList.add('info');
+      this.bannerEl.innerHTML = `
+        <span>Keep Sync v${escapeHtml(MIN_EXT_VERSION)} available (you have v${escapeHtml(cur)}) — update for labels &amp; Show more.</span>
+        <button type="button" class="btn btn-primary btn-xs" data-keep-action="open-keep-setup">Update</button>
       `;
       return;
     }
@@ -380,13 +418,13 @@ export class KeepWidget {
           </button>
         </div>
       `;
-    } else if (this.hasMoreRemote && !this.filterText) {
+    } else if (!this.filterText && (this.hasMoreRemote || !this.didDeepSync)) {
       footerHtml = `
         <div class="keep-show-more">
           <button type="button" class="btn btn-subtle btn-xs" data-keep-action="load-more-remote" ${
             this.isSyncing ? 'disabled' : ''
           }>
-            ${this.isSyncing ? 'Loading older notes…' : 'Load older notes from Keep'}
+            ${this.isSyncing ? 'Loading more notes…' : 'Show more from Keep'}
           </button>
         </div>
       `;

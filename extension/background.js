@@ -1,6 +1,6 @@
-// Daily Hub Companion Extension v1.3.0 — Background Google Keep Sync
+// Daily Hub Companion Extension v1.4.0 — Background Google Keep Sync
 // - Auto-injects dashboard-bridge.js into already-open dashboard tabs on install/reload (no refresh needed).
-// - Scrapes full note list (with scroll), labels, direct note opening, and creating new Keep notes.
+// - Scrapes full note list (with true scroll container + lazy pagination), multilingual labels, direct note opening, and creating new Keep notes.
 
 const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
 
@@ -161,7 +161,7 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
 
     const res = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
       scroll: true,
-      maxScrollSteps: deep ? 24 : 8,
+      maxScrollSteps: deep ? 32 : 12,
       activeLabelFilter: label,
     });
 
@@ -170,7 +170,8 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
     return {
       notes,
       labels,
-      hasMore: Boolean(res?.hasMore),
+      hasMore: res?.reachedEnd === true ? false : notes.length > 0,
+      reachedEnd: Boolean(res?.reachedEnd),
       error: notes.length
         ? null
         : label
@@ -194,14 +195,15 @@ async function runSyncKeep({ email = '', label = '', deep = false } = {}) {
       if (keepTabs.length > 0 && keepTabs[0].id) {
         const tabResult = await ensureScraperAndMessage(keepTabs[0].id, 'SCRAPE_KEEP_DOM', {
           scroll: true,
-          maxScrollSteps: 8,
+          maxScrollSteps: 12,
           activeLabelFilter: '',
         });
         if (tabResult?.notes?.length) {
           latestKeep = {
             notes: tabResult.notes,
             labels: tabResult.labels || latestKeep.labels || [],
-            hasMore: Boolean(tabResult.hasMore),
+            hasMore: tabResult.reachedEnd === true ? false : true,
+            reachedEnd: Boolean(tabResult.reachedEnd),
             activeLabel: '',
             sourceMode: 'open-tab',
             error: null,
@@ -226,6 +228,7 @@ async function runSyncKeep({ email = '', label = '', deep = false } = {}) {
     notes: silentRes.notes || [],
     labels: mergedLabels,
     hasMore: Boolean(silentRes.hasMore),
+    reachedEnd: Boolean(silentRes.reachedEnd),
     activeLabel: label || '',
     sourceMode: 'silent-tab',
     error: silentRes.error || null,
@@ -235,13 +238,22 @@ async function runSyncKeep({ email = '', label = '', deep = false } = {}) {
   return latestKeep;
 }
 
+let inFlightKey = '';
+
 function syncKeepBackground(opts = {}) {
-  if (!inFlightSync) {
-    inFlightSync = runSyncKeep(opts).finally(() => {
-      inFlightSync = null;
-    });
+  const key = `${opts.label || ''}::${Boolean(opts.deep)}::${opts.email || ''}`;
+  if (inFlightSync && inFlightKey === key) {
+    return inFlightSync;
   }
-  return inFlightSync;
+  inFlightKey = key;
+  const run = runSyncKeep(opts).finally(() => {
+    if (inFlightSync === run) {
+      inFlightSync = null;
+      inFlightKey = '';
+    }
+  });
+  inFlightSync = run;
+  return run;
 }
 
 async function openNoteInKeep({ keepId = null, isChecklist = false, title = '', snippet = '', email = '' } = {}) {

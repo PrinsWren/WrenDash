@@ -14,6 +14,7 @@
   window.__wrendashKeepScraperInstanceId = chrome.runtime.id;
 
   const RESERVED_NAV_ITEMS = new Set([
+    // English
     'notes',
     'reminders',
     'edit labels',
@@ -22,6 +23,51 @@
     'bin',
     'keep',
     'main menu',
+    'help',
+    'help & feedback',
+    'send feedback',
+    'settings',
+    'keyboard shortcuts',
+    'open-source licenses',
+    'app downloads',
+    'enable dark theme',
+    'disable dark theme',
+    'dark theme',
+    'list view',
+    'grid view',
+    'refresh',
+    'search',
+    // Dutch (Nederlands)
+    'notities',
+    'herinneringen',
+    'labels bewerken',
+    'archief',
+    'prullenbak',
+    'hoofdmenu',
+    'hulp',
+    'feedback sturen',
+    'instellingen',
+    'sneltoetsen',
+    'donker thema',
+    'donker thema inschakelen',
+    'donker thema uitschakelen',
+    'lijstweergave',
+    'rasterweergave',
+    'vernieuwen',
+    'zoeken',
+    // French / German / Spanish common nav items
+    'remarques',
+    'rappels',
+    'modifier les libellés',
+    'corbeille',
+    'notizen',
+    'erinnerungen',
+    'labels bearbeiten',
+    'papierkorb',
+    'notas',
+    'recordatorios',
+    'editar etiquetas',
+    'papelera',
   ]);
 
   function sleep(ms) {
@@ -50,13 +96,44 @@
     return 'default';
   }
 
-  function scrapeSidebarLabels() {
+  function scrapeBootstrapLabels() {
     const labels = new Set();
+    try {
+      for (const script of document.scripts) {
+        const raw = script.textContent || '';
+        if (!raw || raw.length < 40) continue;
+        // Google Keep embeds user labels inside bootstrap loadChunk / preload JSON scripts
+        if (!raw.includes('loadChunk') && !raw.includes('labels') && !raw.includes('labelIds')) continue;
 
-    // 1. Direct #label/ links in Keep's navigation drawer
+        // Decode JS hex/unicode escapes in Keep's loadChunk JSON string if needed
+        let decoded = raw;
+        if (raw.includes('\\x22')) {
+          decoded = raw.replace(/\\x22/g, '"').replace(/\\x5b/g, '[').replace(/\\x5d/g, ']').replace(/\\x7b/g, '{').replace(/\\x7d/g, '}');
+        }
+
+        // Match {"mainId":...,"name":"LabelName"} or {"id":...,"name":"LabelName","timestamps":...}
+        const re = /"(?:mainId|id)"\s*:\s*"[^"]{4,80}"\s*,\s*"name"\s*:\s*"([^"\\]{1,50})"/g;
+        let m;
+        while ((m = re.exec(decoded)) !== null) {
+          const name = m[1].trim();
+          if (name && !RESERVED_NAV_ITEMS.has(name.toLowerCase()) && !/^https?:/i.test(name)) {
+            labels.add(name);
+          }
+        }
+      }
+    } catch {
+      // Ignore script parsing errors
+    }
+    return Array.from(labels);
+  }
+
+  function scrapeSidebarLabels() {
+    const labels = new Set(scrapeBootstrapLabels());
+
+    // 1. Direct #label/ links anywhere in Keep's DOM
     document.querySelectorAll('a[href*="#label/"]').forEach((a) => {
-      const txt = (a.innerText || '').trim();
-      if (txt && !RESERVED_NAV_ITEMS.has(txt.toLowerCase())) {
+      const txt = (a.innerText || a.textContent || '').trim();
+      if (txt && !txt.includes('\n') && txt.length <= 48 && !RESERVED_NAV_ITEMS.has(txt.toLowerCase())) {
         labels.add(txt);
         return;
       }
@@ -64,25 +141,39 @@
       if (m) {
         try {
           const decoded = decodeURIComponent(m[1]).trim();
-          if (decoded) labels.add(decoded);
+          if (decoded && !RESERVED_NAV_ITEMS.has(decoded.toLowerCase())) labels.add(decoded);
         } catch {
           // ignore
         }
       }
     });
 
-    // 2. Fallback: sidebar menuitem / tab labels inside navigation drawer
-    const navRoot = document.querySelector('[role="navigation"], aside');
-    if (navRoot) {
-      navRoot.querySelectorAll('[role="menuitem"], [role="tab"], [role="button"]').forEach((item) => {
-        const txt = (item.innerText || '').trim();
-        if (!txt || txt.includes('\n') || txt.length > 48) return;
-        if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
-        // Skip icon-only or utility buttons
-        if (/^(open|close|search|refresh|settings|list view|grid view)/i.test(txt)) return;
-        labels.add(txt);
-      });
-    }
+    // 2. Navigation drawer items (Google Keep uses div[role="menuitem"] / li inside drawer,
+    //    even when the sidebar is collapsed to icons — textContent still holds the label name!)
+    const navRoots = Array.from(
+      document.querySelectorAll('[role="navigation"], aside, .PvRhvb-qAWA2, .gb_Fd')
+    );
+    const drawerItems = navRoots.length
+      ? navRoots.flatMap((root) =>
+          Array.from(root.querySelectorAll('[role="menuitem"], [role="tab"], [role="button"], li, a'))
+        )
+      : Array.from(document.querySelectorAll('[role="menuitem"]'));
+
+    drawerItems.forEach((item) => {
+      if (item.closest('[role="dialog"]') || item.closest('[role="menu"]')) return;
+      // Read textContent too so collapsed sidebar items (display:none text spans) are still captured!
+      const rawTxt = (item.innerText || item.textContent || '').trim();
+      if (!rawTxt) return;
+      const lines = rawTxt
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const txt = lines.length === 1 ? lines[0] : '';
+      if (!txt || txt.length > 48) return;
+      if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
+      if (/^(open|close|search|refresh|settings|list view|grid view|sluiten|openen)/i.test(txt)) return;
+      labels.add(txt);
+    });
 
     return Array.from(labels).sort((a, b) => a.localeCompare(b));
   }
@@ -171,13 +262,39 @@
     const found = new Set();
     if (activeLabelFilter) found.add(activeLabelFilter);
 
-    // 1. Explicit "Remove label <name>" buttons inside the card
-    card.querySelectorAll('[aria-label^="Remove label "]').forEach((rm) => {
-      const lbl = (rm.getAttribute('aria-label') || '').replace(/^Remove label\s+/i, '').trim();
-      if (lbl) found.add(lbl);
+    // 1. Explicit remove-label buttons inside the card (English, Dutch, German, French, Spanish)
+    card.querySelectorAll('[aria-label]').forEach((el) => {
+      const al = (el.getAttribute('aria-label') || '').trim();
+      if (!al) return;
+      let m =
+        al.match(/^Remove label\s+(.+)$/i) ||
+        al.match(/^Label\s+(.+?)\s+verwijderen$/i) ||
+        al.match(/^Label\s+(.+?)\s+entfernen$/i) ||
+        al.match(/^Supprimer le libellé\s+(.+)$/i) ||
+        al.match(/^Quitar etiqueta\s+(.+)$/i);
+      if (m && m[1]) {
+        const lbl = m[1].trim();
+        if (lbl && lbl.length <= 48) found.add(lbl);
+      }
     });
 
-    // 2. Match known sidebar labels against chip elements inside the card
+    // 2. Label chip containers on Keep cards (language-agnostic: pill with label text + close button)
+    card.querySelectorAll('.XKSfm-L9AdLc, .IZ65Hb-x00ATb [role="button"], .Q0hgme-LgbsSe').forEach((chip) => {
+      if (chip.closest('[role="toolbar"]') || chip.closest('[contenteditable]')) return;
+      const textSpan = chip.querySelector('span');
+      const txt = ((textSpan || chip).innerText || '').trim();
+      if (!txt || txt.includes('\n') || txt.length > 48) return;
+      if (/^\+\d+$/.test(txt)) return; // Skip "+2" overflow badge
+      if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
+      // Only treat as a label chip if it lives inside Keep's chip strip or has a remove-label child
+      const isChip =
+        chip.classList.contains('XKSfm-L9AdLc') ||
+        Boolean(chip.closest('.IZ65Hb-x00ATb')) ||
+        Boolean(chip.querySelector('[aria-label*="label" i], [aria-label*="libellé" i], [aria-label*="etiqueta" i]'));
+      if (isChip) found.add(txt);
+    });
+
+    // 3. Match known sidebar labels against chip elements inside the card
     if (sidebarLabels.length) {
       const lowerToCanonical = new Map(sidebarLabels.map((l) => [l.toLowerCase(), l]));
       card.querySelectorAll('[role="button"], .Q0hgme-LgbsSe, span').forEach((el) => {
@@ -267,7 +384,21 @@
     return { notes, labels: sidebarLabels };
   }
 
-  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 8, activeLabelFilter = '' } = {}) {
+  function findScrollContainer(sampleCard) {
+    let cur = sampleCard?.parentElement || document.querySelector('[role="main"]') || document.body;
+    while (cur && cur !== document.documentElement) {
+      const style = getComputedStyle(cur);
+      const scrollableY = /(auto|scroll|overlay)/.test(style.overflowY || '');
+      if (scrollableY && cur.scrollHeight > cur.clientHeight + 20) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 12, activeLabelFilter = '' } = {}) {
+    // Also ensure Keep's sidebar labels are discovered (try reading before & after scroll)
     const sidebarLabels = scrapeSidebarLabels();
     const knownLabelSetLower = new Set(sidebarLabels.map((l) => l.toLowerCase()));
     const allLabels = new Set(sidebarLabels);
@@ -293,25 +424,49 @@
         }
         for (const lbl of note.labels || []) allLabels.add(lbl);
       });
-      return added;
+      return { added, cards };
     };
 
-    const prevScrollY = window.scrollY;
+    const initialCards = findNoteCards();
+    const scrollEl = findScrollContainer(initialCards[0]);
+    const prevScrollTop = scrollEl ? scrollEl.scrollTop : window.scrollY;
+
+    if (scrollEl) scrollEl.scrollTop = 0;
     window.scrollTo(0, 0);
-    await sleep(120);
-    collectPass();
+    await sleep(160);
+    let lastPass = collectPass();
 
     let stagnantSteps = 0;
     let reachedEnd = false;
     for (let step = 0; step < maxScrollSteps; step++) {
-      const beforeY = window.scrollY;
-      window.scrollBy(0, Math.max(520, Math.round(window.innerHeight * 0.9)));
-      await sleep(220);
-      const added = collectPass();
-      const afterY = window.scrollY;
-      if (added === 0 && afterY === beforeY) {
+      const targetEl = findScrollContainer(lastPass.cards[0]) || scrollEl;
+      const beforeTop = targetEl ? targetEl.scrollTop : window.scrollY;
+      const beforeHeight = targetEl ? targetEl.scrollHeight : document.documentElement.scrollHeight;
+      const stepPx = Math.max(650, Math.round((targetEl?.clientHeight || window.innerHeight || 800) * 0.95));
+
+      if (targetEl) {
+        targetEl.scrollTop = beforeTop + stepPx;
+        targetEl.dispatchEvent(new Event('scroll', { bubbles: true }));
+      }
+      window.scrollBy(0, stepPx);
+      // Scrolling the last currently rendered card into view reliably triggers Keep's lazy pagination
+      const lastCard = lastPass.cards[lastPass.cards.length - 1];
+      if (lastCard && typeof lastCard.scrollIntoView === 'function') {
+        try {
+          lastCard.scrollIntoView({ behavior: 'instant', block: 'end' });
+        } catch {
+          lastCard.scrollIntoView(false);
+        }
+      }
+
+      await sleep(340);
+      lastPass = collectPass();
+
+      const afterTop = targetEl ? targetEl.scrollTop : window.scrollY;
+      const afterHeight = targetEl ? targetEl.scrollHeight : document.documentElement.scrollHeight;
+      if (lastPass.added === 0 && afterTop === beforeTop && afterHeight === beforeHeight) {
         stagnantSteps++;
-        if (stagnantSteps >= 2) {
+        if (stagnantSteps >= 3) {
           reachedEnd = true;
           break;
         }
@@ -320,8 +475,12 @@
       }
     }
 
+    // Re-scan sidebar labels once Keep has fully settled
+    for (const lbl of scrapeSidebarLabels()) allLabels.add(lbl);
+
     // Restore user's scroll position if this was an already-open Keep tab
-    window.scrollTo(0, prevScrollY);
+    if (scrollEl) scrollEl.scrollTop = prevScrollTop;
+    window.scrollTo(0, prevScrollTop);
 
     const notes = Array.from(notesByKey.values());
     notes.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : 0));
@@ -329,7 +488,8 @@
     return {
       notes,
       labels: Array.from(allLabels).sort((a, b) => a.localeCompare(b)),
-      hasMore: !reachedEnd && notes.length >= 15,
+      hasMore: !reachedEnd,
+      reachedEnd,
     };
   }
 

@@ -1884,6 +1884,12 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
   background: rgba(244, 63, 94, 0.08);
   color: #fda4af;
 }
+.bridge-status.info {
+  border-style: solid;
+  border-color: rgba(251, 188, 4, 0.38);
+  background: rgba(251, 188, 4, 0.08);
+  color: var(--text-primary);
+}
 
 /* Google Keep Composer */
 .keep-composer {
