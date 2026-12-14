@@ -13,6 +13,7 @@ const CAL_VIEW_KEY = 'daily_hub_cal_view_v2';
 const CAL_HIDDEN_KEY = 'daily_hub_hidden_calendars_v1';
 const CAL_HIDDEN_LABELS_KEY = 'daily_hub_hidden_labels_v1';
 const HOUR_HEIGHT = 52;
+const COMPACT_HOUR_HEIGHT = 22;
 
 function hasProperLabelName(lbl) {
   const n = (lbl?.name || '').trim();
@@ -163,12 +164,17 @@ export class CalendarWidget {
     });
 
     this.calLabelsListEl?.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-label-key]');
+      const btn = e.target.closest('button[data-label-keys]');
       if (!btn) return;
       e.stopPropagation();
-      const key = btn.dataset.labelKey;
-      if (this.hiddenLabels.has(key)) this.hiddenLabels.delete(key);
-      else this.hiddenLabels.add(key);
+      const keys = (btn.dataset.labelKeys || '').split('|').filter(Boolean);
+      if (!keys.length) return;
+      // If all keys in this deduplicated group are hidden -> show them all; otherwise hide them all
+      const allHidden = keys.every((k) => this.hiddenLabels.has(k));
+      for (const k of keys) {
+        if (allHidden) this.hiddenLabels.delete(k);
+        else this.hiddenLabels.add(k);
+      }
       saveJSON(CAL_HIDDEN_LABELS_KEY, Array.from(this.hiddenLabels));
       this._renderCalendarsDropdown();
       this.render();
@@ -375,7 +381,7 @@ export class CalendarWidget {
     }
 
     // Render custom Google Calendar event labels section:
-    // Named labels on top as rounded pills, unnamed color-only labels below as circular color swatches
+    // Named labels on top as rounded pills (deduplicated), unnamed color-only labels below as unique circular color swatches
     const allLabels = this._allLabels();
     const resetBtn = document.getElementById('cal-labels-reset-btn');
     if (this.calLabelsSection && this.calLabelsListEl) {
@@ -388,51 +394,87 @@ export class CalendarWidget {
         const hasAnyHidden = allLabels.some((lbl) => this.hiddenLabels.has(lbl.key));
         resetBtn?.classList.toggle('hidden', !hasAnyHidden);
 
-        const namedLabels = allLabels.filter(hasProperLabelName);
-        const colorOnlyLabels = allLabels.filter((lbl) => !hasProperLabelName(lbl));
-        const showCalHint = this.calendars.filter((c) => (c.eventLabels || []).length > 0).length > 1;
+        // Deduplicate named labels by (name + color) across calendars so identical labels don't repeat
+        const namedGroups = new Map();
+        const colorGroups = new Map();
+        const normalizeHex = (raw) => {
+          const s = String(raw || '#039be5').trim().toLowerCase();
+          if (/^#[0-9a-f]{3}$/.test(s)) {
+            return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+          }
+          return s;
+        };
 
-        const namedHtml = namedLabels.length
-          ? `<div class="cal-label-pills">${namedLabels
-              .map((lbl) => {
-                const visible = !this.hiddenLabels.has(lbl.key);
-                const bg = lbl.backgroundColor || '#039be5';
-                const tip = showCalHint
-                  ? `${lbl.name} (${lbl.calendarName}) — click to ${visible ? 'hide' : 'show'}`
-                  : `${lbl.name} — click to ${visible ? 'hide' : 'show'}`;
+        for (const lbl of allLabels) {
+          const bg = (lbl.backgroundColor || '#039be5').trim();
+          const bgNorm = normalizeHex(bg);
+          if (hasProperLabelName(lbl)) {
+            const groupId = `${lbl.name.trim().toLowerCase()}::${bgNorm}`;
+            if (!namedGroups.has(groupId)) {
+              namedGroups.set(groupId, {
+                name: lbl.name.trim(),
+                backgroundColor: bg,
+                keys: [],
+                calendars: new Set(),
+              });
+            }
+            const g = namedGroups.get(groupId);
+            g.keys.push(lbl.key);
+            if (lbl.calendarName) g.calendars.add(lbl.calendarName);
+          } else {
+            // Deduplicate color-only labels across ALL calendars by normalized hex color
+            if (!colorGroups.has(bgNorm)) {
+              colorGroups.set(bgNorm, {
+                backgroundColor: bg,
+                keys: [],
+                calendars: new Set(),
+              });
+            }
+            const g = colorGroups.get(bgNorm);
+            g.keys.push(lbl.key);
+            if (lbl.calendarName) g.calendars.add(lbl.calendarName);
+          }
+        }
+
+        const namedList = Array.from(namedGroups.values());
+        // Keep each unique unnamed color once (skip if that exact color is already shown only as a named label with no distinct unnamed events)
+        const colorList = Array.from(colorGroups.values());
+
+        const namedHtml = namedList.length
+          ? `<div class="cal-label-pills">${namedList
+              .map((g) => {
+                const visible = !g.keys.every((k) => this.hiddenLabels.has(k));
+                const tip = `${g.name} — click to ${visible ? 'hide' : 'show'}`;
                 return `
                   <button
                     type="button"
                     class="cal-label-pill ${visible ? 'is-visible' : 'is-hidden'}"
-                    data-label-key="${escapeHtml(lbl.key)}"
+                    data-label-keys="${escapeHtml(g.keys.join('|'))}"
                     aria-pressed="${visible}"
                     title="${escapeHtml(tip)}"
                   >
-                    <span class="cal-label-pill-dot" style="background:${escapeHtml(bg)}"></span>
-                    <span class="cal-label-pill-name">${escapeHtml(lbl.name)}</span>
+                    <span class="cal-label-pill-dot" style="background:${escapeHtml(g.backgroundColor)}"></span>
+                    <span class="cal-label-pill-name">${escapeHtml(g.name)}</span>
                   </button>
                 `;
               })
               .join('')}</div>`
           : '';
 
-        const swatchesHtml = colorOnlyLabels.length
-          ? `<div class="cal-color-swatches" role="group" aria-label="Color-only labels">${colorOnlyLabels
-              .map((lbl) => {
-                const visible = !this.hiddenLabels.has(lbl.key);
-                const bg = lbl.backgroundColor || '#039be5';
-                const tip = showCalHint
-                  ? `Color label (${lbl.calendarName}) — click to ${visible ? 'hide' : 'show'}`
-                  : `Color label — click to ${visible ? 'hide' : 'show'}`;
+        const swatchesHtml = colorList.length
+          ? `<div class="cal-color-swatches" role="group" aria-label="Color-only labels">${colorList
+              .map((g) => {
+                const visible = !g.keys.every((k) => this.hiddenLabels.has(k));
+                const tip = `Color ${g.backgroundColor} — click to ${visible ? 'hide' : 'show'}`;
                 return `
                   <button
                     type="button"
                     class="cal-color-swatch ${visible ? 'is-visible' : 'is-hidden'}"
-                    data-label-key="${escapeHtml(lbl.key)}"
+                    data-label-keys="${escapeHtml(g.keys.join('|'))}"
                     aria-pressed="${visible}"
                     aria-label="${escapeHtml(tip)}"
                     title="${escapeHtml(tip)}"
-                    style="background:${escapeHtml(bg)}"
+                    style="background:${escapeHtml(g.backgroundColor)}"
                   ></button>
                 `;
               })
@@ -990,29 +1032,114 @@ export class CalendarWidget {
       })
       .join('');
 
-    const hoursHtml = Array.from({ length: 24 }, (_, h) => {
-      const label = h === 0 ? '' : `${String(h).padStart(2, '0')}:00`;
-      return `<div class="time-label">${label}</div>`;
-    }).join('');
-
     const now = new Date();
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
-    const dayColsHtml = days
-      .map((d) => {
-        const ymd = toYmd(d);
-        const slots = Array.from(
-          { length: 24 },
-          (_, h) =>
-            `<div class="hour-slot" data-slot-date="${ymd}" data-slot-hour="${h}" title="Click to add event or task at ${String(
-              h
-            ).padStart(2, '0')}:00"></div>`
-        ).join('');
+    // Pre-collect timed regular events & timed tasks for every visible day so we can
+    // compress hours that are completely empty across the entire view.
+    const activeHours = new Array(24).fill(false);
+    const dayEntries = days.map((d) => {
+      const ymd = toYmd(d);
+      if (ymd === todayYmd) {
+        activeHours[now.getHours()] = true;
+      }
 
-        // Regular timed events (exclude Google Calendar task shadow events so timed tasks float on top cleanly)
-        const timedRegular = events.filter(
-          (ev) => !this._isAllDay(ev) && !this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
-        );
+      // Regular timed events (exclude Google Calendar task shadow events so timed tasks float on top cleanly)
+      const timedRegular = events.filter(
+        (ev) => !this._isAllDay(ev) && !this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+      );
+      for (const ev of timedRegular) {
+        const s = new Date(ev.start.dateTime);
+        const e = new Date(ev.end?.dateTime || s.getTime() + 3600000);
+        const startMin = s.getHours() * 60 + s.getMinutes();
+        const durMin = Math.max(15, (e - s) / 60000);
+        const endMin = Math.min(1440, startMin + durMin);
+        const hStart = Math.max(0, Math.min(23, Math.floor(startMin / 60)));
+        const hEnd = Math.max(hStart, Math.min(23, Math.floor(Math.max(startMin, endMin - 0.001) / 60)));
+        for (let h = hStart; h <= hEnd; h++) {
+          activeHours[h] = true;
+        }
+      }
+
+      // Google Calendar-style timed task pills (both Google Calendar timed task shadow events & local timed tasks)
+      const timedTaskItems = [];
+      const timedShadowEvs = events.filter(
+        (ev) => !this._isAllDay(ev) && this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+      );
+      for (const ev of timedShadowEvs) {
+        const s = new Date(ev.start.dateTime);
+        const startMin = s.getHours() * 60 + s.getMinutes();
+        const { taskId } = this._extractLinkedTaskInfo(ev);
+        const linked = this.findTaskById?.(taskId, ev) || null;
+        timedTaskItems.push({
+          kind: 'shadow',
+          ev,
+          linked,
+          startMin,
+          title: ev.summary || linked?.title || '(Untitled task)',
+          timeLabel: this._formatTaskTimeLabel(s),
+          done: linked?.status === 'completed',
+          listTitle: linked?._listTitle || '',
+        });
+      }
+
+      const localTimedTasks = (tasksByDate.get(ymd) || []).filter((t) => {
+        if (!t.dueTime) return false;
+        if (shadowSets.timedIds.has(t.id)) return false;
+        if (t.title && shadowSets.timedKeys.has(this._taskMatchKey(t.title, ymd))) return false;
+        return true;
+      });
+      for (const t of localTimedTasks) {
+        const [hh, mm] = t.dueTime.split(':').map(Number);
+        const startMin = (hh || 0) * 60 + (mm || 0);
+        timedTaskItems.push({
+          kind: 'task',
+          task: t,
+          startMin,
+          title: t.title || '(Untitled task)',
+          timeLabel: this._formatTaskTimeLabel(t.dueTime),
+          done: t.status === 'completed',
+          listTitle: t._listTitle || '',
+        });
+      }
+
+      timedTaskItems.sort((a, b) => a.startMin - b.startMin);
+      for (const item of timedTaskItems) {
+        const h = Math.max(0, Math.min(23, Math.floor(item.startMin / 60)));
+        activeHours[h] = true;
+      }
+
+      return { d, ymd, timedRegular, timedTaskItems };
+    });
+
+    const hourHeights = activeHours.map((active) => (active ? HOUR_HEIGHT : COMPACT_HOUR_HEIGHT));
+    const hourTops = [0];
+    for (let h = 0; h < 24; h++) {
+      hourTops.push(hourTops[h] + hourHeights[h]);
+    }
+    const totalGridHeight = hourTops[24];
+    const minutesToPx = (totalMin) => {
+      const clamped = Math.max(0, Math.min(1440, totalMin));
+      if (clamped >= 1440) return totalGridHeight;
+      const h = Math.floor(clamped / 60);
+      const frac = (clamped - h * 60) / 60;
+      return hourTops[h] + frac * hourHeights[h];
+    };
+
+    const hoursHtml = Array.from({ length: 24 }, (_, h) => {
+      const label = h === 0 ? '' : `${String(h).padStart(2, '0')}:00`;
+      const compactCls = activeHours[h] ? '' : ' is-compact-hour';
+      return `<div class="time-label${compactCls}" style="height:${hourHeights[h]}px">${label}</div>`;
+    }).join('');
+
+    const dayColsHtml = dayEntries
+      .map(({ ymd, timedRegular, timedTaskItems }) => {
+        const slots = Array.from({ length: 24 }, (_, h) => {
+          const compactCls = activeHours[h] ? '' : ' is-compact-hour';
+          return `<div class="hour-slot${compactCls}" style="height:${hourHeights[h]}px" data-slot-date="${ymd}" data-slot-hour="${h}" title="Click to add event or task at ${String(
+            h
+          ).padStart(2, '0')}:00"></div>`;
+        }).join('');
 
         const positioned = this._layoutOverlaps(timedRegular);
         const eventHeaderTops = [];
@@ -1022,8 +1149,9 @@ export class CalendarWidget {
             const e = new Date(ev.end?.dateTime || s.getTime() + 3600000);
             const startMin = s.getHours() * 60 + s.getMinutes();
             const durMin = Math.max(25, (e - s) / 60000);
-            const topPx = (startMin / 60) * HOUR_HEIGHT;
-            const heightPx = Math.max(22, (durMin / 60) * HOUR_HEIGHT - 2);
+            const topPx = minutesToPx(startMin);
+            const bottomPx = minutesToPx(Math.min(1440, startMin + durMin));
+            const heightPx = Math.max(22, bottomPx - topPx - 2);
             eventHeaderTops.push(topPx);
             const color = this._eventColor(ev);
             const fg = contrastTextColor(color);
@@ -1056,52 +1184,8 @@ export class CalendarWidget {
           })
           .join('');
 
-        // Google Calendar-style timed task pills (both Google Calendar timed task shadow events & local timed tasks)
-        const timedTaskItems = [];
-        const timedShadowEvs = events.filter(
-          (ev) => !this._isAllDay(ev) && this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
-        );
-        for (const ev of timedShadowEvs) {
-          const s = new Date(ev.start.dateTime);
-          const startMin = s.getHours() * 60 + s.getMinutes();
-          const { taskId } = this._extractLinkedTaskInfo(ev);
-          const linked = this.findTaskById?.(taskId, ev) || null;
-          timedTaskItems.push({
-            kind: 'shadow',
-            ev,
-            linked,
-            startMin,
-            title: ev.summary || linked?.title || '(Untitled task)',
-            timeLabel: this._formatTaskTimeLabel(s),
-            done: linked?.status === 'completed',
-            listTitle: linked?._listTitle || '',
-          });
-        }
-
-        const localTimedTasks = (tasksByDate.get(ymd) || []).filter((t) => {
-          if (!t.dueTime) return false;
-          if (shadowSets.timedIds.has(t.id)) return false;
-          if (t.title && shadowSets.timedKeys.has(this._taskMatchKey(t.title, ymd))) return false;
-          return true;
-        });
-        for (const t of localTimedTasks) {
-          const [hh, mm] = t.dueTime.split(':').map(Number);
-          const startMin = (hh || 0) * 60 + (mm || 0);
-          timedTaskItems.push({
-            kind: 'task',
-            task: t,
-            startMin,
-            title: t.title || '(Untitled task)',
-            timeLabel: this._formatTaskTimeLabel(t.dueTime),
-            done: t.status === 'completed',
-            listTitle: t._listTitle || '',
-          });
-        }
-
-        timedTaskItems.sort((a, b) => a.startMin - b.startMin);
-
         // Layout simultaneous timed tasks so they never obscure each other, while floating cleanly over long events
-        const positionedTasks = this._layoutTimedTasks(timedTaskItems, eventHeaderTops);
+        const positionedTasks = this._layoutTimedTasks(timedTaskItems, eventHeaderTops, minutesToPx);
         const taskBlocks = positionedTasks
           .map(({ item, topPx, leftCss, widthCss, zIndex }) => {
             const done = item.done;
@@ -1137,7 +1221,7 @@ export class CalendarWidget {
           .join('');
 
         const nowLine =
-          ymd === todayYmd ? `<div class="now-line" style="top:${(nowMinutes / 60) * HOUR_HEIGHT}px"></div>` : '';
+          ymd === todayYmd ? `<div class="now-line" style="top:${minutesToPx(nowMinutes)}px"></div>` : '';
 
         return `<div class="day-col">${slots}${blocks}${taskBlocks}${nowLine}</div>`;
       })
@@ -1155,7 +1239,7 @@ export class CalendarWidget {
         ${alldayCells}
       </div>
       <div class="timegrid-scroll" id="cal-timegrid-scroll">
-        <div class="timegrid-body" style="grid-template-columns:${colTemplate}">
+        <div class="timegrid-body" style="grid-template-columns:${colTemplate};min-height:${totalGridHeight}px">
           <div class="time-gutter">${hoursHtml}</div>
           ${dayColsHtml}
         </div>
@@ -1167,7 +1251,9 @@ export class CalendarWidget {
       if (this.didInitialScroll && prevScroll !== null) {
         scrollEl.scrollTop = prevScroll;
       } else {
-        scrollEl.scrollTop = 7.5 * HOUR_HEIGHT;
+        const firstActiveHour = activeHours.findIndex(Boolean);
+        const targetTop = firstActiveHour >= 0 ? Math.max(0, hourTops[firstActiveHour] - 28) : hourTops[7];
+        scrollEl.scrollTop = targetTop;
         this.didInitialScroll = true;
       }
     }
@@ -1300,7 +1386,7 @@ export class CalendarWidget {
     return result;
   }
 
-  _layoutTimedTasks(timedTaskItems, eventHeaderTops) {
+  _layoutTimedTasks(timedTaskItems, eventHeaderTops, minutesToPx = (m) => (m / 60) * HOUR_HEIGHT) {
     if (!timedTaskItems.length) return [];
 
     // Group tasks that start within 22 minutes of each other so simultaneous tasks never cover each other
@@ -1322,7 +1408,7 @@ export class CalendarWidget {
     for (const group of groups) {
       const count = group.length;
       group.forEach((item, idx) => {
-        const topPx = (item.startMin / 60) * HOUR_HEIGHT;
+        const topPx = minutesToPx(item.startMin);
         if (count === 1) {
           // If a regular event starts at nearly the exact same minute, cascade the task pill right
           // so the regular event's title remains readable on the left; otherwise float cleanly full-width

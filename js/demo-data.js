@@ -50,6 +50,9 @@ export function createDemoData() {
           { id: 'lbl-standup', name: 'Meetings', backgroundColor: '#5c6bc0' },
           { id: 'lbl-review', name: 'Design / Arch', backgroundColor: '#9c27b0' },
           { id: 'lbl-launch', name: 'Milestone', backgroundColor: '#ec4899' },
+          { id: 'lbl-work-c1', name: '', backgroundColor: '#c0ca33' },
+          { id: 'lbl-work-c2', name: '', backgroundColor: '#7cb342' },
+          { id: 'lbl-work-c3', name: '', backgroundColor: '#42a5f5' },
         ],
       },
       {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Daily Hub Keep Companion",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Local-only background Google Keep sync for Daily Hub — zero-tab preload sync, instant local cache, label filtering, and note creation.",
   "permissions": [
     "tabs",

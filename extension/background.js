@@ -1,9 +1,8 @@
-// Daily Hub Companion Extension v1.5.1 — Reliable Google Keep Sync + Persistent Local Cache
+// Daily Hub Companion Extension v1.6.0 — Reliable Google Keep Sync + Persistent Local Cache
 // - Full notes (titles, bodies, checklists, colors, pins, labels) come from Keep's rendered DOM
 //   (existing Keep tab first with zero new tabs, or silent auto-closing background tab only on manual/first sync).
-// - Zero-tab background fetch of keep.google.com extracts ALL user labels from preloadUserInfo cleanly in any language.
-// - Persistent chrome.storage.local cache makes dashboard loads, label filtering, and Show More instant (0ms)
-//   with zero tabs popping open on auto-refresh or label switching.
+// - Full scroll pass caches ALL active notes upfront so Show More and label filtering are 100% instant & zero-tab.
+// - Zero-tab background fetch + anchor-based sidebar & card-chip detection reliably extract labels in any language.
 
 const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
 const CACHE_STORAGE_KEY = 'wrendash_keep_cache_v2';
@@ -127,11 +126,39 @@ function decodeJsStringLiteral(raw) {
   return out;
 }
 
+function extractBalancedArrayJson(str, openBracketIdx) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = openBracketIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '[') {
+      depth++;
+    } else if (ch === ']') {
+      depth--;
+      if (depth === 0) return str.slice(openBracketIdx, i + 1);
+    }
+  }
+  return null;
+}
+
 function extractLabelsFromHtml(html) {
   const labelNames = new Set();
   const patterns = [
-    /preloadUserInfo\(\s*JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
-    /preloadUserInfo\(\s*JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
+    /JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
+    /JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
   ];
 
   const collectDeep = (obj) => {
@@ -145,7 +172,7 @@ function extractLabelsFromHtml(html) {
         if (!lbl || typeof lbl !== 'object') continue;
         if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
         const name = (lbl.name || '').trim();
-        if (name) labelNames.add(name);
+        if (name && name.length <= 60) labelNames.add(name);
       }
     }
     for (const val of Object.values(obj)) {
@@ -156,13 +183,42 @@ function extractLabelsFromHtml(html) {
   for (const regex of patterns) {
     let match;
     while ((match = regex.exec(html)) !== null) {
+      const payload = match[1];
+      if (!payload || !/label/i.test(payload)) continue;
       try {
-        collectDeep(JSON.parse(decodeJsStringLiteral(match[1])));
+        collectDeep(JSON.parse(decodeJsStringLiteral(payload)));
       } catch {
         // Ignore malformed payload
       }
     }
   }
+
+  // Fallback: scan decoded HTML for any "labels":[{...}] JSON array
+  if (!labelNames.size) {
+    const decoded = html.includes('\\x') || html.includes('\\u00') ? decodeJsStringLiteral(html) : html;
+    const labelArrRe = /"labels"\s*:\s*\[/g;
+    let am;
+    while ((am = labelArrRe.exec(decoded)) !== null) {
+      const bracketIdx = decoded.indexOf('[', am.index);
+      if (bracketIdx === -1) continue;
+      const arrJson = extractBalancedArrayJson(decoded, bracketIdx);
+      if (!arrJson) continue;
+      try {
+        const arr = JSON.parse(arrJson);
+        if (Array.isArray(arr)) {
+          for (const lbl of arr) {
+            if (!lbl || typeof lbl !== 'object') continue;
+            if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
+            const name = (lbl.name || '').trim();
+            if (name && name.length <= 60) labelNames.add(name);
+          }
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   return Array.from(labelNames).sort((a, b) => a.localeCompare(b));
 }
 
@@ -273,7 +329,7 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
 
     const res = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
       scroll: true,
-      maxScrollSteps: deep ? 36 : 12,
+      maxScrollSteps: 45,
       activeLabelFilter: label,
       knownLabels,
     });
@@ -314,7 +370,7 @@ async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallb
       if (keepTabs.length > 0 && keepTabs[0].id) {
         const tabResult = await ensureScraperAndMessage(keepTabs[0].id, 'SCRAPE_KEEP_DOM', {
           scroll: true,
-          maxScrollSteps: deep ? 36 : 12,
+          maxScrollSteps: 45,
           activeLabelFilter: '',
           knownLabels,
         });
@@ -442,7 +498,7 @@ async function createNoteInKeep({ title = '', body = '', checklist = false, labe
 
     const scraped = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
       scroll: true,
-      maxScrollSteps: 12,
+      maxScrollSteps: 45,
       activeLabelFilter: label,
       knownLabels: latestKeep.labels || [],
     });

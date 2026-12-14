@@ -4,7 +4,7 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const INITIAL_VISIBLE = 6;
 const SHOW_MORE_STEP = 12;
-const MIN_EXT_VERSION = '1.5.1';
+const MIN_EXT_VERSION = '1.6.0';
 const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v2';
 
 function compareSemver(a, b) {
@@ -23,11 +23,10 @@ export class KeepWidget {
     const cached = loadJSON(KEEP_CACHE_KEY, null);
     this.extNotes = Array.isArray(cached?.notes) ? cached.notes : [];
     this.extLabels = Array.isArray(cached?.labels) ? cached.labels : [];
+    this.cachedExtVersion = cached?.extVersion || '';
     this.extMeta = null;
     this.activeLabel = '';
     this.visibleLimit = INITIAL_VISIBLE;
-    this.hasMoreRemote = cached ? Boolean(cached.hasMore) : true;
-    this.didDeepSync = false;
     this.isSyncing = false;
     this.isCreating = false;
     this.composerChecklist = false;
@@ -56,7 +55,6 @@ export class KeepWidget {
 
   _triggerSync({ toastMsg = null, deep = false, label = '', allowTabFallback = true } = {}) {
     this.isSyncing = true;
-    if (deep) this.didDeepSync = true;
     this.render();
     if (toastMsg) showToast(toastMsg);
     extensionBridge.syncKeep({
@@ -100,17 +98,8 @@ export class KeepWidget {
     this.labelSelect?.addEventListener('change', () => {
       this.activeLabel = this.labelSelect.value || '';
       this.visibleLimit = INITIAL_VISIBLE;
-      // Filter already-loaded notes instantly in memory (zero tabs opened!)
+      // Filter cached notes instantaneously in memory (zero tabs opened!)
       this.render();
-      // Only fetch label view from Keep if we have zero matching notes locally
-      if (this.activeLabel && extensionBridge.connected) {
-        const localMatches = this.extNotes.filter((n) =>
-          (n.labels || []).some((l) => l.toLowerCase() === this.activeLabel.toLowerCase())
-        );
-        if (!localMatches.length) {
-          this._triggerSync({ label: this.activeLabel, allowTabFallback: true });
-        }
-      }
     });
 
     this.addTriggerBtn?.addEventListener('click', () => {
@@ -190,14 +179,6 @@ export class KeepWidget {
       } else if (action === 'show-more') {
         this.visibleLimit += SHOW_MORE_STEP;
         this.render();
-      } else if (action === 'load-more-remote') {
-        this.visibleLimit += SHOW_MORE_STEP;
-        this._triggerSync({
-          toastMsg: 'Loading more notes from Google Keep…',
-          deep: true,
-          label: this.activeLabel || '',
-          allowTabFallback: true,
-        });
       }
     };
 
@@ -208,8 +189,9 @@ export class KeepWidget {
   _subscribeBridge() {
     extensionBridge.subscribe((msg) => {
       if (msg.type === 'PONG' && !this.isSyncing) {
-        // Silent zero-tab sync first (only allow tab fallback if we have zero cached notes)
-        this._triggerSync({ allowTabFallback: !this.extNotes.length });
+        // Silent zero-tab sync when cache is already populated for this extension version
+        const needsInitialCache = !this.extNotes.length || this.cachedExtVersion !== (extensionBridge.version || '');
+        this._triggerSync({ allowTabFallback: needsInitialCache });
         return;
       }
       if (msg.type === 'KEEP_DATA') {
@@ -225,23 +207,17 @@ export class KeepWidget {
           this.extNotes = incomingNotes;
         }
         this.extMeta = msg.payload || null;
-        if (typeof msg.payload?.reachedEnd === 'boolean') {
-          this.hasMoreRemote = !msg.payload.reachedEnd;
-        } else if (typeof msg.payload?.hasMore === 'boolean') {
-          this.hasMoreRemote = msg.payload.hasMore;
-        } else {
-          this.hasMoreRemote = !this.didDeepSync;
-        }
         const incomingLabels = msg.payload?.labels || [];
         const fromNotes = this.extNotes.flatMap((n) => n.labels || []);
         this.extLabels = Array.from(new Set([...this.extLabels, ...incomingLabels, ...fromNotes])).sort((a, b) =>
           a.localeCompare(b)
         );
+        this.cachedExtVersion = extensionBridge.version || MIN_EXT_VERSION;
         if (this.extNotes.length || this.extLabels.length) {
           saveJSON(KEEP_CACHE_KEY, {
             notes: this.extNotes,
             labels: this.extLabels,
-            hasMore: this.hasMoreRemote,
+            extVersion: this.cachedExtVersion,
             updatedAt: Date.now(),
           });
         }
@@ -446,16 +422,6 @@ export class KeepWidget {
         <div class="keep-show-more">
           <button type="button" class="btn btn-subtle btn-xs" data-keep-action="show-more">
             Show more (${remaining} more)
-          </button>
-        </div>
-      `;
-    } else if (!this.filterText && (this.hasMoreRemote || !this.didDeepSync)) {
-      footerHtml = `
-        <div class="keep-show-more">
-          <button type="button" class="btn btn-subtle btn-xs" data-keep-action="load-more-remote" ${
-            this.isSyncing ? 'disabled' : ''
-          }>
-            ${this.isSyncing ? 'Loading more notes…' : 'Show more from Keep'}
           </button>
         </div>
       `;

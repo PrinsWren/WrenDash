@@ -18,6 +18,13 @@
     'notes',
     'reminders',
     'edit labels',
+    'labels',
+    'libellés',
+    'etiquetas',
+    'new note',
+    'nieuwe notitie',
+    'new list',
+    'nieuwe lijst',
     'archive',
     'trash',
     'bin',
@@ -57,6 +64,41 @@
     'zoeken',
     // French / German / Spanish common nav items
     'remarques',
+    'rappels',
+    'modifier les libellés',
+    'corbeille',
+    'notizen',
+    'erinnerungen',
+    'labels bearbeiten',
+    'papierkorb',
+    'notas',
+    'recordatorios',
+    'editar etiquetas',
+    'papelera',
+  ]);
+
+  const SYSTEM_NAV_ANCHORS = new Set([
+    // English
+    'notes',
+    'reminders',
+    'edit labels',
+    'labels',
+    'libellés',
+    'etiquetas',
+    'new note',
+    'nieuwe notitie',
+    'new list',
+    'nieuwe lijst',
+    'archive',
+    'trash',
+    'bin',
+    // Dutch (Nederlands)
+    'notities',
+    'herinneringen',
+    'labels bewerken',
+    'archief',
+    'prullenbak',
+    // French / German / Spanish
     'rappels',
     'modifier les libellés',
     'corbeille',
@@ -126,12 +168,47 @@
     return out;
   }
 
+  function extractBalancedArrayJson(str, openBracketIdx) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = openBracketIdx; i < str.length; i++) {
+      const ch = str[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']') {
+        depth--;
+        if (depth === 0) return str.slice(openBracketIdx, i + 1);
+      }
+    }
+    return null;
+  }
+
   function scrapeBootstrapLabels() {
     const labels = new Set();
-    const patterns = [
-      /preloadUserInfo\(\s*JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
-      /preloadUserInfo\(\s*JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
+    const jsonParsePatterns = [
+      /JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
+      /JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
     ];
+
+    const addLabelName = (rawName) => {
+      const name = String(rawName || '').trim();
+      if (!name || name.includes('\n') || name.length > 60) return;
+      if (RESERVED_NAV_ITEMS.has(name.toLowerCase())) return;
+      labels.add(name);
+    };
 
     const collectLabelsDeep = (obj) => {
       if (!obj || typeof obj !== 'object') return;
@@ -143,8 +220,7 @@
         for (const lbl of obj.labels) {
           if (!lbl || typeof lbl !== 'object') continue;
           if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
-          const name = (lbl.name || '').trim();
-          if (name && !RESERVED_NAV_ITEMS.has(name.toLowerCase())) labels.add(name);
+          addLabelName(lbl.name);
         }
       }
       for (const val of Object.values(obj)) {
@@ -155,16 +231,45 @@
     try {
       for (const script of document.scripts) {
         const raw = script.textContent || '';
-        if (!raw || !raw.includes('preloadUserInfo')) continue;
-        for (const re of patterns) {
+        if (!raw || raw.length < 30) continue;
+        const lowerRaw = raw.toLowerCase();
+        if (!lowerRaw.includes('label') && !lowerRaw.includes('preloaduserinfo')) continue;
+
+        // 1. Parse any JSON.parse('...') / JSON.parse("...") payload in scripts
+        for (const re of jsonParsePatterns) {
           re.lastIndex = 0;
           let m;
           while ((m = re.exec(raw)) !== null) {
+            const payload = m[1];
+            if (!payload || !/label/i.test(payload)) continue;
             try {
-              collectLabelsDeep(JSON.parse(decodeJsStringLiteral(m[1])));
+              collectLabelsDeep(JSON.parse(decodeJsStringLiteral(payload)));
             } catch {
               // ignore
             }
+          }
+        }
+
+        // 2. Fallback: scan decoded text directly for "labels":[{...}] arrays
+        const decoded = raw.includes('\\x') || raw.includes('\\u00') ? decodeJsStringLiteral(raw) : raw;
+        const labelArrRe = /"labels"\s*:\s*\[/g;
+        let am;
+        while ((am = labelArrRe.exec(decoded)) !== null) {
+          const bracketIdx = decoded.indexOf('[', am.index);
+          if (bracketIdx === -1) continue;
+          const arrJson = extractBalancedArrayJson(decoded, bracketIdx);
+          if (!arrJson) continue;
+          try {
+            const arr = JSON.parse(arrJson);
+            if (Array.isArray(arr)) {
+              for (const lbl of arr) {
+                if (!lbl || typeof lbl !== 'object') continue;
+                if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
+                addLabelName(lbl.name);
+              }
+            }
+          } catch {
+            // ignore
           }
         }
       }
@@ -174,13 +279,96 @@
     return Array.from(labels);
   }
 
+  function isValidLabelText(txt) {
+    if (!txt || txt.includes('\n') || txt.length > 48) return false;
+    const low = txt.toLowerCase();
+    if (RESERVED_NAV_ITEMS.has(low)) return false;
+    if (/^\d+$/.test(txt) || /^\+\d+$/.test(txt)) return false;
+    if (/^(open|close|search|refresh|settings|list view|grid view|sluiten|openen|google|account|skip to|main content)/i.test(txt)) {
+      return false;
+    }
+    return true;
+  }
+
+  function scrapeAnchorSidebarLabels() {
+    const found = new Set();
+    const anchorEls = [];
+
+    // Locate elements matching Keep's known system navigation items (works in EN/NL/DE/FR/ES, even if drawer is collapsed)
+    const allNodes = document.querySelectorAll('a, li, span, div, button');
+    for (const el of allNodes) {
+      if (
+        el.closest('header') ||
+        el.closest('[role="banner"]') ||
+        el.closest('[role="dialog"]') ||
+        el.closest('.IZ65Hb-n0tgWb')
+      ) {
+        continue;
+      }
+      if (el.children.length > 3) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 30) continue;
+      const low = txt.toLowerCase();
+      if (SYSTEM_NAV_ANCHORS.has(low)) {
+        anchorEls.push({ el, anchor: low });
+      }
+    }
+
+    if (anchorEls.length < 2) return [];
+
+    // Find the smallest ancestor container that holds at least 2 distinct system nav anchors and no note cards
+    let bestContainer = null;
+    let bestSize = Infinity;
+
+    for (const { el } of anchorEls) {
+      let cur = el.parentElement;
+      for (let depth = 0; cur && cur !== document.body && depth < 8; depth++) {
+        if (cur.querySelector('.IZ65Hb-n0tgWb')) break;
+        const matched = new Set();
+        for (const a of anchorEls) {
+          if (cur.contains(a.el)) matched.add(a.anchor);
+        }
+        if (matched.size >= 2) {
+          const size = cur.querySelectorAll('*').length;
+          if (size < bestSize && size < 900) {
+            bestSize = size;
+            bestContainer = cur;
+          }
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    if (!bestContainer) return [];
+
+    // Extract every label item text inside the discovered sidebar navigation container
+    bestContainer.querySelectorAll('a, li, [role="menuitem"], [role="tab"], [role="button"], [tabindex], span').forEach((node) => {
+      if (node.closest('svg')) return;
+      // Only inspect leaf-ish text nodes or single-item nav rows
+      const raw = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!raw || raw.length > 48) return;
+      // Avoid parent containers that concatenate multiple sidebar labels together
+      if (node.querySelector('a, li, [role="menuitem"], [role="tab"]')) return;
+      const childTextSpans = Array.from(node.children).filter(
+        (c) => c.tagName !== 'SVG' && (c.textContent || '').trim().length > 0
+      );
+      if (childTextSpans.length > 1) return;
+      if (isValidLabelText(raw)) {
+        found.add(raw);
+      }
+    });
+
+    return Array.from(found);
+  }
+
   function scrapeSidebarLabels() {
-    const labels = new Set(scrapeBootstrapLabels());
+    const labels = new Set([...scrapeBootstrapLabels(), ...scrapeAnchorSidebarLabels()]);
 
     // 1. Direct #label/ links anywhere in Keep's DOM
     document.querySelectorAll('a[href*="#label/"]').forEach((a) => {
-      const txt = (a.innerText || a.textContent || '').trim();
-      if (txt && !txt.includes('\n') && txt.length <= 48 && !RESERVED_NAV_ITEMS.has(txt.toLowerCase())) {
+      const txt = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (isValidLabelText(txt)) {
         labels.add(txt);
         return;
       }
@@ -188,15 +376,14 @@
       if (m) {
         try {
           const decoded = decodeURIComponent(m[1]).trim();
-          if (decoded && !RESERVED_NAV_ITEMS.has(decoded.toLowerCase())) labels.add(decoded);
+          if (isValidLabelText(decoded)) labels.add(decoded);
         } catch {
           // ignore
         }
       }
     });
 
-    // 2. Always scan ALL sidebar menuitem elements across the page (never gated by Google top-bar selectors!)
-    //    Exclude header, dialogs, popup menus, and note cards.
+    // 2. Scan sidebar menuitem/tab elements across the page (using textContent fallback for collapsed drawers)
     const candidates = document.querySelectorAll(
       '[role="menuitem"], [role="navigation"] [role="tab"], [role="navigation"] li, aside [role="tab"], aside li'
     );
@@ -218,13 +405,34 @@
         .map((s) => s.trim())
         .filter(Boolean);
       const txt = lines.length === 1 ? lines[0] : '';
-      if (!txt || txt.length > 48) return;
-      if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
-      if (/^(open|close|search|refresh|settings|list view|grid view|sluiten|openen|google|account)/i.test(txt)) return;
-      labels.add(txt);
+      if (isValidLabelText(txt)) {
+        labels.add(txt);
+      }
     });
 
     return Array.from(labels).sort((a, b) => a.localeCompare(b));
+  }
+
+  async function ensureSidebarLabelsLoaded() {
+    let labels = scrapeSidebarLabels();
+    if (labels.length > 0) return labels;
+
+    // If the sidebar drawer is unmounted/collapsed on narrow viewports, briefly toggle Main menu to read labels
+    const menuBtn = document.querySelector(
+      'header [aria-label="Main menu"], header [aria-label="Hoofdmenu"], [aria-label="Main menu"], [aria-label="Hoofdmenu"]'
+    );
+    if (menuBtn && typeof menuBtn.click === 'function') {
+      try {
+        menuBtn.click();
+        await sleep(300);
+        labels = scrapeSidebarLabels();
+        menuBtn.click();
+        await sleep(120);
+      } catch {
+        // ignore
+      }
+    }
+    return labels;
   }
 
   function findNoteCards() {
@@ -312,30 +520,54 @@
     if (activeLabelFilter) found.add(activeLabelFilter);
 
     // 1. Explicit remove-label buttons inside the card (English, Dutch, German, French, Spanish)
+    //    Handles BOTH "Remove label Work" AND generic "Remove label" / "Label verwijderen" (reading sibling chip text!)
     card.querySelectorAll('[aria-label]').forEach((el) => {
+      if (el.closest('[role="toolbar"]')) return;
       const al = (el.getAttribute('aria-label') || '').trim();
       if (!al) return;
-      let m =
-        al.match(/^Remove label\s+(.+)$/i) ||
+      const namedMatch =
+        al.match(/^Remove label:?\s+(.+)$/i) ||
+        al.match(/^Verwijder label:?\s+(.+)$/i) ||
         al.match(/^Label\s+(.+?)\s+verwijderen$/i) ||
         al.match(/^Label\s+(.+?)\s+entfernen$/i) ||
-        al.match(/^Supprimer le libellé\s+(.+)$/i) ||
-        al.match(/^Quitar etiqueta\s+(.+)$/i);
-      if (m && m[1]) {
-        const lbl = m[1].trim();
-        if (lbl && lbl.length <= 48) found.add(lbl);
+        al.match(/^Supprimer le libellé:?\s+(.+)$/i) ||
+        al.match(/^Quitar etiqueta:?\s+(.+)$/i);
+      if (namedMatch && namedMatch[1]) {
+        const lbl = namedMatch[1].trim();
+        if (isValidLabelText(lbl)) found.add(lbl);
+        return;
+      }
+      if (
+        /^(?:remove label|verwijder label|label verwijderen|label entfernen|supprimer le libellé|quitar etiqueta)$/i.test(
+          al
+        )
+      ) {
+        for (const container of [el.parentElement, el.parentElement?.parentElement]) {
+          if (!container || container === card) continue;
+          const textNode = container.querySelector('span');
+          const txt = ((textNode || container).innerText || (textNode || container).textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (isValidLabelText(txt)) {
+            found.add(txt);
+            break;
+          }
+        }
       }
     });
 
-    // 2. Label chip containers on Keep cards (language-agnostic: pill with label text + close button)
+    // 2. Direct #label/ links inside cards (if any)
+    card.querySelectorAll('a[href*="#label/"]').forEach((a) => {
+      const txt = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (isValidLabelText(txt)) found.add(txt);
+    });
+
+    // 3. Label chip containers on Keep cards (language-agnostic: pill with label text + close button)
     card.querySelectorAll('.XKSfm-L9AdLc, .IZ65Hb-x00ATb [role="button"], .Q0hgme-LgbsSe').forEach((chip) => {
       if (chip.closest('[role="toolbar"]') || chip.closest('[contenteditable]')) return;
       const textSpan = chip.querySelector('span');
-      const txt = ((textSpan || chip).innerText || '').trim();
-      if (!txt || txt.includes('\n') || txt.length > 48) return;
-      if (/^\+\d+$/.test(txt)) return; // Skip "+2" overflow badge
-      if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
-      // Only treat as a label chip if it lives inside Keep's chip strip or has a remove-label child
+      const txt = ((textSpan || chip).innerText || (textSpan || chip).textContent || '').replace(/\s+/g, ' ').trim();
+      if (!isValidLabelText(txt)) return;
       const isChip =
         chip.classList.contains('XKSfm-L9AdLc') ||
         Boolean(chip.closest('.IZ65Hb-x00ATb')) ||
@@ -343,13 +575,13 @@
       if (isChip) found.add(txt);
     });
 
-    // 3. Match known sidebar labels against chip elements inside the card
+    // 4. Match known sidebar labels against chip elements inside the card
     if (sidebarLabels.length) {
       const lowerToCanonical = new Map(sidebarLabels.map((l) => [l.toLowerCase(), l]));
       card.querySelectorAll('[role="button"], .Q0hgme-LgbsSe, span').forEach((el) => {
         if (el.closest('[role="toolbar"]') || el.closest('[contenteditable]')) return;
         if (el.children.length > 2) return;
-        const txt = (el.innerText || '').trim();
+        const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt || txt.length > 48) return;
         const canonical = lowerToCanonical.get(txt.toLowerCase());
         if (canonical) found.add(canonical);
@@ -448,9 +680,10 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 12, activeLabelFilter = '', knownLabels = [] } = {}) {
-    // Merge sidebar + bootstrap + caller-supplied preloadUserInfo labels so card chip matching works in any language
-    const sidebarLabels = Array.from(new Set([...scrapeSidebarLabels(), ...(knownLabels || [])])).sort((a, b) =>
+  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 45, activeLabelFilter = '', knownLabels = [] } = {}) {
+    // Merge sidebar (opening collapsed drawer briefly if needed) + bootstrap + caller-supplied labels
+    const discoveredSidebarLabels = await ensureSidebarLabelsLoaded();
+    const sidebarLabels = Array.from(new Set([...discoveredSidebarLabels, ...(knownLabels || [])])).sort((a, b) =>
       a.localeCompare(b)
     );
     const knownLabelSetLower = new Set(sidebarLabels.map((l) => l.toLowerCase()));
@@ -512,7 +745,7 @@
         }
       }
 
-      await sleep(340);
+      await sleep(250);
       lastPass = collectPass();
 
       const afterTop = targetEl ? targetEl.scrollTop : window.scrollY;
@@ -714,7 +947,7 @@
       const opts = msg.payload || {};
       if (opts.scroll) {
         scrapeKeepNotesWithScroll({
-          maxScrollSteps: opts.maxScrollSteps || 12,
+          maxScrollSteps: opts.maxScrollSteps || 45,
           activeLabelFilter: opts.activeLabelFilter || '',
           knownLabels: opts.knownLabels || [],
         }).then((res) => sendResponse(res));
