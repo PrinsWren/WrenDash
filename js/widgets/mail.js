@@ -73,6 +73,7 @@ export class MailWidget {
     this.nextPageToken = null;
     this._loadingMore = false;
     this.cache = new Map(); // `${folder}:${category}` -> { threads, nextPageToken, fetchedAt }
+    this.threadMetaCache = new Map(); // threadId -> raw Gmail metadata thread object
     this._fetchSeq = 0;
     this.tabUnreadCounts = {
       primary: { count: 0, more: false },
@@ -136,6 +137,7 @@ export class MailWidget {
 
     document.getElementById('gmail-refresh-btn')?.addEventListener('click', async () => {
       this.cache.clear();
+      this.threadMetaCache.clear();
       await this.refresh({ demoMode: this.demoMode, demoData: this.demoData });
       showToast('Gmail refreshed');
     });
@@ -211,15 +213,6 @@ export class MailWidget {
       const row = e.target.closest('.gmail-row[data-thread-id]');
       if (row) {
         await this._openReader(row.dataset.threadId);
-      }
-    });
-
-    // Auto-load next page when scrolling near the bottom of the Gmail list
-    this.container?.addEventListener('scroll', () => {
-      if (!googleAuth.isSignedIn() || !this.nextPageToken || this._loadingMore) return;
-      const el = this.container;
-      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 70) {
-        this._loadMoreThreads();
       }
     });
   }
@@ -336,12 +329,11 @@ export class MailWidget {
 
     if (googleAuth.isSignedIn()) {
       await Promise.all([this._loadActiveView({ forceRefresh: true }), this._fetchCategoryUnreadCounts()]);
-      // Warm the remaining Inbox category tabs in the background so switching is instant
-      this._prefetchInboxCategories();
       return;
     }
 
     this.cache.clear();
+    this.threadMetaCache.clear();
     this._setLoading(false);
 
     if (demoMode && demoData) {
@@ -401,9 +393,28 @@ export class MailWidget {
     }
   }
 
+  async _fetchThreadMetaWithBackoff(id) {
+    const url = `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
+      id
+    )}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`;
+    try {
+      const data = await googleAuth.fetchJson(url);
+      this.threadMetaCache.set(id, data);
+      return data;
+    } catch (err) {
+      if (err.status === 429) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const data = await googleAuth.fetchJson(url);
+        this.threadMetaCache.set(id, data);
+        return data;
+      }
+      throw err;
+    }
+  }
+
   async _fetchThreadsFor(folder, category, pageToken = null) {
     const q = this._buildGmailQuery(folder, category);
-    const params = new URLSearchParams({ maxResults: '25' });
+    const params = new URLSearchParams({ maxResults: '15' });
     if (q) params.set('q', q);
     if (pageToken) params.set('pageToken', pageToken);
 
@@ -412,16 +423,28 @@ export class MailWidget {
     const nextPageToken = list.nextPageToken || null;
     if (!ids.length) return { threads: [], nextPageToken: null };
 
-    const details = await Promise.all(
-      ids.map((id) =>
-        googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
-            id
-          )}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`
-        )
-      )
-    );
+    // Reuse cached thread metadata where possible and throttle new fetches in small chunks of 5
+    const detailsMap = new Map();
+    const toFetch = [];
+    for (const id of ids) {
+      if (this.threadMetaCache.has(id)) {
+        detailsMap.set(id, this.threadMetaCache.get(id));
+      } else {
+        toFetch.push(id);
+      }
+    }
 
+    const CHUNK = 5;
+    for (let i = 0; i < toFetch.length; i += CHUNK) {
+      const batch = toFetch.slice(i, i + CHUNK);
+      const batchResults = await Promise.all(batch.map((id) => this._fetchThreadMetaWithBackoff(id)));
+      batch.forEach((id, idx) => detailsMap.set(id, batchResults[idx]));
+      if (i + CHUNK < toFetch.length) {
+        await new Promise((r) => setTimeout(r, 140));
+      }
+    }
+
+    const details = ids.map((id) => detailsMap.get(id)).filter(Boolean);
     const myEmail = (googleAuth.userEmail || '').toLowerCase();
 
     const threads = details.map((t) => {
@@ -483,7 +506,7 @@ export class MailWidget {
       this.nextPageToken = cached.nextPageToken || null;
       this.render();
       if (this.container) this.container.scrollTop = 0;
-      if (Date.now() - cached.fetchedAt < 60000) {
+      if (Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
         this._setLoading(false);
         return;
       }
@@ -559,33 +582,15 @@ export class MailWidget {
       this.render();
       if (this.container) this.container.scrollTop = prevScrollTop;
     } catch (err) {
-      showToast(`Could not load more emails: ${err.message}`);
+      if (err.status === 429 || /quota/i.test(err.message || '')) {
+        showToast('Gmail rate limit reached — wait a few seconds and click Load more.');
+      } else {
+        showToast(`Could not load more emails: ${err.message}`);
+      }
       this.render();
     } finally {
       this._loadingMore = false;
       this.loadingBar?.classList.remove('active');
-    }
-  }
-
-  async _prefetchInboxCategories() {
-    if (!googleAuth.isSignedIn()) return;
-    for (const cat of CATEGORIES) {
-      if (!googleAuth.isSignedIn()) return;
-      const key = this._viewKey('inbox', cat);
-      const cached = this.cache.get(key);
-      if (cached && Date.now() - cached.fetchedAt < 60000) continue;
-      try {
-        const page = await this._fetchThreadsFor('inbox', cat);
-        this.cache.set(key, { ...page, fetchedAt: Date.now() });
-        // If the user happened to switch onto this tab while it was prefetching, render immediately
-        if (this.folder === 'inbox' && this.category === cat && !this.threads.length) {
-          this.threads = page.threads;
-          this.nextPageToken = page.nextPageToken;
-          this.render();
-        }
-      } catch {
-        // Non-critical background prefetch
-      }
     }
   }
 
@@ -633,6 +638,7 @@ export class MailWidget {
     if (!t) return;
     t.starred = !t.starred;
     this.cache.delete('starred');
+    this.threadMetaCache.delete(threadId);
     this.render();
 
     if (googleAuth.isSignedIn()) {
@@ -659,6 +665,7 @@ export class MailWidget {
     if (t.unread === nextUnread) return;
     t.unread = nextUnread;
     this.cache.delete('unread');
+    this.threadMetaCache.delete(threadId);
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     else {
       const info = this.tabUnreadCounts[this.category] || { count: 0, more: false };
@@ -692,6 +699,7 @@ export class MailWidget {
     this.threads.splice(idx, 1);
     this.cache.delete('unread');
     this.cache.delete('all');
+    this.threadMetaCache.delete(threadId);
     if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();
@@ -723,6 +731,7 @@ export class MailWidget {
     this.threads.splice(idx, 1);
     this.cache.delete('unread');
     this.cache.delete('all');
+    this.threadMetaCache.delete(threadId);
     if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();
