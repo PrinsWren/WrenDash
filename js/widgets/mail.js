@@ -769,6 +769,7 @@ export class MailWidget {
       `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(t.id)}`;
 
     const bodyEl = document.getElementById('reader-body');
+    if (bodyEl) bodyEl.scrollTop = 0;
 
     if (googleAuth.isSignedIn()) {
       if (!t.fullMessages) {

@@ -191,7 +191,7 @@
     <!-- Upper Split: Full Google Calendar (Left) + Side Panel (Google Tasks + Google Keep on Right) -->
     <div class="main-split" id="main-split">
       <!-- Big Google Calendar -->
-      <section class="calendar-panel" aria-label="Google Calendar">
+      <section class="calendar-panel" data-demo-watermark aria-label="Google Calendar">
         <div class="cal-toolbar">
           <div class="cal-nav-left">
             <button id="create-btn" class="btn btn-primary btn-create btn-sm" title="Create Event or Task (n)">
@@ -263,7 +263,7 @@
       <!-- Right Side Panel (Just like Google Calendar's Side Panel): Google Tasks (top) + Google Keep (bottom) -->
       <aside class="right-sidebar" id="right-sidebar" aria-label="Google Tasks and Google Keep">
         <!-- Google Tasks Panel -->
-        <section class="side-panel" data-panel="tasks" id="panel-tasks">
+        <section class="side-panel" data-panel="tasks" id="panel-tasks" data-demo-watermark>
           <div class="panel-header" data-collapse-trigger="tasks">
             <div class="panel-title-group">
               <button class="collapse-chevron" aria-label="Toggle Tasks" aria-expanded="true">
@@ -343,10 +343,6 @@
               <span class="pill-count" id="badge-keep">0</span>
             </div>
             <div class="panel-actions" data-stop-collapse>
-              <div class="segmented-xs" id="keep-mode-toggle" title="Switch Keep source">
-                <button class="active" data-tab="local">Notes</button>
-                <button data-tab="extension">Keep Sync</button>
-              </div>
               <button id="keep-sync-btn" class="icon-btn-xs" title="Sync Keep" aria-label="Sync Keep">
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
@@ -365,27 +361,6 @@
 
           <div class="panel-body">
             <div id="keep-status-banner" class="bridge-status hidden"></div>
-
-            <!-- Google Keep Side-Panel "Take a note..." composer -->
-            <form id="keep-composer" class="keep-side-composer">
-              <input id="keep-new-title" type="text" placeholder="Title" autocomplete="off" />
-              <textarea id="keep-new-body" rows="2" placeholder="Take a note…"></textarea>
-              <div class="keep-composer-bar">
-                <div class="keep-composer-options">
-                  <button type="button" id="keep-type-toggle" class="btn btn-subtle btn-xs" data-checklist="false" title="Toggle checklist mode">☐ List</button>
-                  <div class="color-swatches" id="keep-color-picker" aria-label="Note color">
-                    <button type="button" class="swatch active" data-tint="default" title="Default"></button>
-                    <button type="button" class="swatch" data-tint="amber" title="Yellow"></button>
-                    <button type="button" class="swatch" data-tint="teal" title="Teal"></button>
-                    <button type="button" class="swatch" data-tint="blue" title="Blue"></button>
-                    <button type="button" class="swatch" data-tint="purple" title="Purple"></button>
-                    <button type="button" class="swatch" data-tint="rose" title="Red"></button>
-                  </div>
-                </div>
-                <button type="submit" class="btn btn-primary btn-xs">Done</button>
-              </div>
-            </form>
-
             <div id="keep-content" class="side-list keep-side-list"></div>
           </div>
         </section>
@@ -393,7 +368,7 @@
     </div>
 
     <!-- Bottom Wide Window: Authentic Gmail Layout with 4 Category Tabs -->
-    <section class="gmail-window" data-panel="mail" id="panel-mail" aria-label="Gmail">
+    <section class="gmail-window" data-panel="mail" id="panel-mail" data-demo-watermark aria-label="Gmail">
       <div class="panel-header gmail-header" data-collapse-trigger="mail">
         <div class="panel-title-group">
           <button class="collapse-chevron" aria-label="Toggle Gmail" aria-expanded="true">
@@ -495,18 +470,20 @@
         <div class="gmail-workspace" id="gmail-workspace">
           <div id="mail-content" class="gmail-list"></div>
           <div id="gmail-reader" class="gmail-reader hidden">
-            <div class="gmail-reader-head">
-              <h4 id="reader-subject">Subject</h4>
-              <div class="gmail-reader-actions">
-                <a id="reader-open-gmail" class="btn btn-subtle btn-xs" target="_blank" rel="noopener noreferrer">Open in Gmail</a>
-                <button id="reader-reply-btn" class="btn btn-primary btn-xs">Reply</button>
-                <button id="reader-archive-btn" class="btn btn-subtle btn-xs">Archive</button>
-                <button id="reader-close-btn" class="icon-btn-xs" aria-label="Close reader">&times;</button>
+            <div class="gmail-reader-sticky">
+              <div class="gmail-reader-head">
+                <h4 id="reader-subject">Subject</h4>
+                <div class="gmail-reader-actions">
+                  <a id="reader-open-gmail" class="btn btn-subtle btn-xs" target="_blank" rel="noopener noreferrer">Open in Gmail</a>
+                  <button id="reader-reply-btn" class="btn btn-primary btn-xs">Reply</button>
+                  <button id="reader-archive-btn" class="btn btn-subtle btn-xs">Archive</button>
+                  <button id="reader-close-btn" class="icon-btn-xs" aria-label="Close reader">&times;</button>
+                </div>
               </div>
-            </div>
-            <div class="gmail-reader-meta">
-              <strong id="reader-from"></strong>
-              <span id="reader-date" class="muted tiny"></span>
+              <div class="gmail-reader-meta">
+                <strong id="reader-from"></strong>
+                <span id="reader-date" class="muted tiny"></span>
+              </div>
             </div>
             <div id="reader-body" class="gmail-reader-body"></div>
           </div>

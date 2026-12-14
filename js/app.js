@@ -287,6 +287,9 @@ class DailyWorkspaceApp {
     const menuName = document.getElementById('account-menu-name');
     const menuEmail = document.getElementById('account-menu-email');
 
+    const isDemo = !googleAuth.isSignedIn() && Boolean(this.settings.demoMode);
+    document.documentElement.classList.toggle('is-demo-mode', isDemo);
+
     if (googleAuth.isSignedIn()) {
       const pic = googleAuth.userProfile?.picture;
       if (pic && avatar) {
