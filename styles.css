@@ -652,7 +652,7 @@ code {
 }
 
 .cal-dropdown-wrap { position: relative; }
-.cal-menu { width: 230px; }
+.cal-menu { width: 292px; }
 .cal-dots-preview {
   display: inline-flex;
   align-items: center;
@@ -2233,13 +2233,191 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
   gap: 6px;
 }
 
-/* Google Calendar Custom Labels */
+/* Google Calendar Custom Labels (named pills on top + circular color selector below) */
 .cal-labels-header {
   border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cal-labels-reset {
+  border: none;
+  background: transparent;
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.cal-labels-reset:hover {
+  text-decoration: underline;
+}
+
+.cal-labels-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px 10px;
 }
 
 .cal-label-dot {
   border-radius: 50%;
+}
+
+.cal-label-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cal-label-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  max-width: 100%;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease, transform 120ms ease;
+}
+.cal-label-pill:hover {
+  background: var(--bg-hover);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+html[data-theme="light"] .cal-label-pill:hover {
+  border-color: rgba(0, 0, 0, 0.25);
+}
+.cal-label-pill.is-hidden {
+  opacity: 0.36;
+  border-style: dashed;
+}
+.cal-label-pill.is-hidden .cal-label-pill-name {
+  text-decoration: line-through;
+}
+.cal-label-pill.active {
+  background: #f4f4f5;
+  color: #111827;
+  border-color: #f4f4f5;
+  font-weight: 600;
+}
+html[data-theme="light"] .cal-label-pill.active {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #18181b;
+}
+
+.cal-label-pill-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.cal-label-pill-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.cal-label-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+  padding-top: 2px;
+}
+
+.cal-color-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+.cal-color-swatch:hover {
+  transform: scale(1.12);
+}
+.cal-color-swatch.is-hidden {
+  opacity: 0.25;
+}
+.cal-color-swatch.is-hidden::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 2px;
+  background: var(--text-primary);
+  transform: rotate(-45deg);
+  border-radius: 2px;
+}
+.cal-color-swatch.active {
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--text-primary);
+}
+.cal-swatch-check {
+  font-size: 12px;
+  font-weight: 800;
+  color: #111827;
+  text-shadow: 0 0 2px rgba(255, 255, 255, 0.75);
+  line-height: 1;
+}
+
+.cal-label-default-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cal-label-default-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.cal-label-default-btn.active {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.cal-label-default-ring {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  flex-shrink: 0;
 }
 
 .cal-filter-sub {
@@ -2272,9 +2450,9 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
 
 .label-picker {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
+  flex-direction: column;
+  gap: 9px;
+  align-items: stretch;
 }
 
 .label-chip {

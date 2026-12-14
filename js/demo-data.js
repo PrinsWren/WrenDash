@@ -32,6 +32,12 @@ export function createDemoData() {
           { id: 'lbl-focus', name: 'Deep Work', backgroundColor: '#00acc1' },
           { id: 'lbl-social', name: 'Social', backgroundColor: '#f59e0b' },
           { id: 'lbl-errands', name: 'Errands', backgroundColor: '#8b5cf6' },
+          { id: 'lbl-c1', name: '', backgroundColor: '#c0ca33' },
+          { id: 'lbl-c2', name: '', backgroundColor: '#7cb342' },
+          { id: 'lbl-c3', name: '', backgroundColor: '#42a5f5' },
+          { id: 'lbl-c4', name: '', backgroundColor: '#7986cb' },
+          { id: 'lbl-c5', name: '', backgroundColor: '#ba68c8' },
+          { id: 'lbl-c6', name: '', backgroundColor: '#a1887f' },
         ],
       },
       {

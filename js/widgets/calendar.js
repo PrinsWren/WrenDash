@@ -14,6 +14,13 @@ const CAL_HIDDEN_KEY = 'daily_hub_hidden_calendars_v1';
 const CAL_HIDDEN_LABELS_KEY = 'daily_hub_hidden_labels_v1';
 const HOUR_HEIGHT = 52;
 
+function hasProperLabelName(lbl) {
+  const n = (lbl?.name || '').trim();
+  if (!n) return false;
+  if (/^(?:label\s*)?\d+$/i.test(n)) return false;
+  return true;
+}
+
 function contrastTextColor(hex) {
   if (!hex || typeof hex !== 'string') return '#ffffff';
   const clean = hex.replace('#', '').trim();
@@ -155,13 +162,23 @@ export class CalendarWidget {
       }
     });
 
-    this.calLabelsListEl?.addEventListener('change', (e) => {
-      const cb = e.target.closest('input[data-label-key]');
-      if (!cb) return;
-      const key = cb.dataset.labelKey;
-      if (cb.checked) this.hiddenLabels.delete(key);
+    this.calLabelsListEl?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-label-key]');
+      if (!btn) return;
+      e.stopPropagation();
+      const key = btn.dataset.labelKey;
+      if (this.hiddenLabels.has(key)) this.hiddenLabels.delete(key);
       else this.hiddenLabels.add(key);
       saveJSON(CAL_HIDDEN_LABELS_KEY, Array.from(this.hiddenLabels));
+      this._renderCalendarsDropdown();
+      this.render();
+    });
+
+    document.getElementById('cal-labels-reset-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hiddenLabels.clear();
+      saveJSON(CAL_HIDDEN_LABELS_KEY, []);
+      this._renderCalendarsDropdown();
       this.render();
     });
 
@@ -357,29 +374,72 @@ export class CalendarWidget {
       }
     }
 
-    // Render custom Google Calendar event labels section
+    // Render custom Google Calendar event labels section:
+    // Named labels on top as rounded pills, unnamed color-only labels below as circular color swatches
     const allLabels = this._allLabels();
+    const resetBtn = document.getElementById('cal-labels-reset-btn');
     if (this.calLabelsSection && this.calLabelsListEl) {
       if (!allLabels.length) {
         this.calLabelsSection.classList.add('hidden');
         this.calLabelsListEl.innerHTML = '';
+        resetBtn?.classList.add('hidden');
       } else {
         this.calLabelsSection.classList.remove('hidden');
+        const hasAnyHidden = allLabels.some((lbl) => this.hiddenLabels.has(lbl.key));
+        resetBtn?.classList.toggle('hidden', !hasAnyHidden);
+
+        const namedLabels = allLabels.filter(hasProperLabelName);
+        const colorOnlyLabels = allLabels.filter((lbl) => !hasProperLabelName(lbl));
         const showCalHint = this.calendars.filter((c) => (c.eventLabels || []).length > 0).length > 1;
-        this.calLabelsListEl.innerHTML = allLabels
-          .map((lbl) => {
-            const checked = !this.hiddenLabels.has(lbl.key);
-            const displayName = lbl.name || `Label ${lbl.id}`;
-            return `
-              <label class="cal-filter-row" title="${escapeHtml(`${displayName} (${lbl.calendarName})`)}">
-                <input type="checkbox" data-label-key="${escapeHtml(lbl.key)}" ${checked ? 'checked' : ''} />
-                <span class="cal-filter-dot cal-label-dot" style="background:${escapeHtml(lbl.backgroundColor || '#039be5')}"></span>
-                <span class="cal-filter-name">${escapeHtml(displayName)}</span>
-                ${showCalHint ? `<span class="cal-filter-sub">${escapeHtml(lbl.calendarName)}</span>` : ''}
-              </label>
-            `;
-          })
-          .join('');
+
+        const namedHtml = namedLabels.length
+          ? `<div class="cal-label-pills">${namedLabels
+              .map((lbl) => {
+                const visible = !this.hiddenLabels.has(lbl.key);
+                const bg = lbl.backgroundColor || '#039be5';
+                const tip = showCalHint
+                  ? `${lbl.name} (${lbl.calendarName}) — click to ${visible ? 'hide' : 'show'}`
+                  : `${lbl.name} — click to ${visible ? 'hide' : 'show'}`;
+                return `
+                  <button
+                    type="button"
+                    class="cal-label-pill ${visible ? 'is-visible' : 'is-hidden'}"
+                    data-label-key="${escapeHtml(lbl.key)}"
+                    aria-pressed="${visible}"
+                    title="${escapeHtml(tip)}"
+                  >
+                    <span class="cal-label-pill-dot" style="background:${escapeHtml(bg)}"></span>
+                    <span class="cal-label-pill-name">${escapeHtml(lbl.name)}</span>
+                  </button>
+                `;
+              })
+              .join('')}</div>`
+          : '';
+
+        const swatchesHtml = colorOnlyLabels.length
+          ? `<div class="cal-color-swatches" role="group" aria-label="Color-only labels">${colorOnlyLabels
+              .map((lbl) => {
+                const visible = !this.hiddenLabels.has(lbl.key);
+                const bg = lbl.backgroundColor || '#039be5';
+                const tip = showCalHint
+                  ? `Color label (${lbl.calendarName}) — click to ${visible ? 'hide' : 'show'}`
+                  : `Color label — click to ${visible ? 'hide' : 'show'}`;
+                return `
+                  <button
+                    type="button"
+                    class="cal-color-swatch ${visible ? 'is-visible' : 'is-hidden'}"
+                    data-label-key="${escapeHtml(lbl.key)}"
+                    aria-pressed="${visible}"
+                    aria-label="${escapeHtml(tip)}"
+                    title="${escapeHtml(tip)}"
+                    style="background:${escapeHtml(bg)}"
+                  ></button>
+                `;
+              })
+              .join('')}</div>`
+          : '';
+
+        this.calLabelsListEl.innerHTML = `${namedHtml}${swatchesHtml}`;
       }
     }
 

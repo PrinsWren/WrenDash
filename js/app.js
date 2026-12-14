@@ -350,10 +350,56 @@ class DailyWorkspaceApp {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
 
+    const hasProperName = (lbl) => {
+      const n = (lbl?.name || '').trim();
+      return Boolean(n) && !/^(?:label\s*)?\d+$/i.test(n);
+    };
+
+    const namedLabels = labels.filter(hasProperName);
+    const colorOnlyLabels = labels.filter((l) => !hasProperName(l));
+
+    const namedHtml = namedLabels.length
+      ? `<div class="cal-label-pills">${namedLabels
+          .map((lbl) => {
+            const active = String(lbl.id) === String(this.selectedEventLabelId);
+            const bg = lbl.backgroundColor || defaultDotColor;
+            return `
+              <button type="button" class="cal-label-pill ${active ? 'active' : ''}" data-label-id="${esc(lbl.id)}">
+                ${
+                  active
+                    ? `<span class="cal-label-pill-check" aria-hidden="true">✓</span>`
+                    : `<span class="cal-label-pill-dot" style="background:${esc(bg)}"></span>`
+                }
+                <span class="cal-label-pill-name">${esc(lbl.name.trim())}</span>
+              </button>
+            `;
+          })
+          .join('')}</div>`
+      : '';
+
+    const swatchesHtml = colorOnlyLabels.length
+      ? `<div class="cal-color-swatches" role="group" aria-label="Color labels">${colorOnlyLabels
+          .map((lbl) => {
+            const active = String(lbl.id) === String(this.selectedEventLabelId);
+            const bg = lbl.backgroundColor || defaultDotColor;
+            return `
+              <button
+                type="button"
+                class="cal-color-swatch ${active ? 'active' : ''}"
+                data-label-id="${esc(lbl.id)}"
+                title="${esc(`Color ${bg}`)}"
+                aria-label="${esc(`Color ${bg}`)}"
+                style="background:${esc(bg)}"
+              >${active ? '<span class="cal-swatch-check" aria-hidden="true">✓</span>' : ''}</button>
+            `;
+          })
+          .join('')}</div>`
+      : '';
+
     const defaultBtn = `
-      <button type="button" class="label-chip ${!this.selectedEventLabelId ? 'active' : ''}" data-label-id="">
-        <span class="label-chip-dot" style="background:${esc(defaultDotColor)}"></span>
-        <span>Calendar default</span>
+      <button type="button" class="cal-label-default-btn ${!this.selectedEventLabelId ? 'active' : ''}" data-label-id="">
+        <span class="cal-label-default-ring" style="border-color:${esc(defaultDotColor)}"></span>
+        <span>Default</span>
       </button>
     `;
 
@@ -362,20 +408,7 @@ class DailyWorkspaceApp {
       return;
     }
 
-    const labelBtns = labels
-      .map((lbl) => {
-        const active = String(lbl.id) === String(this.selectedEventLabelId);
-        const name = lbl.name || `Label ${lbl.id}`;
-        return `
-          <button type="button" class="label-chip ${active ? 'active' : ''}" data-label-id="${esc(lbl.id)}">
-            <span class="label-chip-dot" style="background:${esc(lbl.backgroundColor || defaultDotColor)}"></span>
-            <span>${esc(name)}</span>
-          </button>
-        `;
-      })
-      .join('');
-
-    picker.innerHTML = `${defaultBtn}${labelBtns}`;
+    picker.innerHTML = `${namedHtml}${swatchesHtml}${defaultBtn}`;
   }
 
   _initCreateModal() {
@@ -429,7 +462,7 @@ class DailyWorkspaceApp {
       const chip = e.target.closest('button[data-label-id]');
       if (!chip) return;
       this.selectedEventLabelId = chip.dataset.labelId || '';
-      labelPicker.querySelectorAll('.label-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      this._renderCreateLabelPicker(calSelect?.value || 'primary');
     });
 
     document.getElementById('create-item-form')?.addEventListener('submit', async (e) => {
