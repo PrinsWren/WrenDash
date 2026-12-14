@@ -2,7 +2,7 @@
 // One click opens Google's account chooser, fetches the user's account info
 // (name, email, avatar) and loads Calendar, Tasks, Keep, and Gmail together.
 
-const BASE_SCOPES = [
+const ALL_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
@@ -10,13 +10,9 @@ const BASE_SCOPES = [
   'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
-];
+].join(' ');
 
-const KEEP_SCOPE = 'https://www.googleapis.com/auth/keep';
-const ALL_SCOPES = [...BASE_SCOPES, KEEP_SCOPE].join(' ');
-const FALLBACK_SCOPES = BASE_SCOPES.join(' ');
-
-const SESSION_KEY = 'daily_hub_google_token_v3';
+const SESSION_KEY = 'daily_hub_google_token_v4';
 
 class GoogleAuthManager {
   constructor() {
@@ -177,7 +173,7 @@ class GoogleAuthManager {
     });
   }
 
-  // ONE login button: account picker -> loads Profile, Calendar, Tasks, Keep & Gmail
+  // ONE login button: account picker -> loads Profile, Calendar, Tasks & Gmail
   async signInAll(clientId) {
     if (!clientId || !clientId.trim()) {
       const err = new Error('Site owner needs to set GOOGLE_CLIENT_ID in js/config.js (or Settings → Owner Setup).');
@@ -185,23 +181,8 @@ class GoogleAuthManager {
       throw err;
     }
 
-    this.keepScopeRestricted = false;
-    try {
-      await this._requestToken(clientId, { scope: ALL_SCOPES, prompt: 'select_account' });
-    } catch (err) {
-      const msg = String(err.message || '').toLowerCase();
-      const isScopeError =
-        err.code === 'invalid_scope' ||
-        msg.includes('invalid_scope') ||
-        msg.includes('keep') ||
-        msg.includes('restricted');
-
-      if (!isScopeError) throw err;
-
-      // Retry seamlessly without Keep scope so Calendar, Tasks & Gmail still load in one flow
-      this.keepScopeRestricted = true;
-      await this._requestToken(clientId, { scope: FALLBACK_SCOPES, prompt: 'select_account' });
-    }
+    this.keepScopeRestricted = true;
+    await this._requestToken(clientId, { scope: ALL_SCOPES, prompt: 'select_account' });
 
     // Fetch user's Google account info (name, email, avatar)
     try {

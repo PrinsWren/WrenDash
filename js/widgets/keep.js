@@ -3,16 +3,14 @@ import { extensionBridge } from '../bridge.js';
 import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const LOCAL_NOTES_KEY = 'daily_hub_local_keep_notes_v2';
-const KEEP_TAB_KEY = 'daily_hub_keep_tab_v2';
+const KEEP_TAB_KEY = 'daily_hub_keep_tab_v3';
 
 export class KeepWidget {
   constructor({ getClientId, openSettings }) {
     this.getClientId = getClientId;
     this.openSettings = openSettings;
 
-    this.activeTab = loadJSON(KEEP_TAB_KEY, 'api'); // 'api' | 'extension' | 'local'
-    this.apiNotes = [];
-    this.apiError = null;
+    this.activeTab = loadJSON(KEEP_TAB_KEY, 'local'); // 'local' | 'extension'
     this.extNotes = [];
     this.extMeta = null;
     this.localNotes = loadJSON(LOCAL_NOTES_KEY, []);
@@ -32,6 +30,9 @@ export class KeepWidget {
     this.badge = document.getElementById('badge-keep');
     this.toggleEl = document.getElementById('keep-mode-toggle');
 
+    if (this.activeTab !== 'local' && this.activeTab !== 'extension') {
+      this.activeTab = 'local';
+    }
     this._bindControls();
     this._subscribeBridge();
     this._syncTabButtons();
@@ -306,10 +307,10 @@ export class KeepWidget {
   }
 
   _activeListRef() {
-    if (this.activeTab === 'local') return { list: this.localNotes, persistLocal: true };
-    if (this.activeTab === 'api') {
-      if (googleAuth.hasKeepScope() && !this.apiError) return { list: this.apiNotes, persistLocal: false };
+    if (this.activeTab === 'local') {
+      if (this.localNotes.length) return { list: this.localNotes, persistLocal: true };
       if (this.demoMode) return { list: this.demoNotes, persistLocal: false };
+      return { list: this.localNotes, persistLocal: true };
     }
     if (this.activeTab === 'extension') {
       if (extensionBridge.connected && this.extNotes.length) return { list: this.extNotes, persistLocal: false };
