@@ -692,11 +692,22 @@ export class CalendarWidget {
     return { taskId, taskUrl, cleanedDesc };
   }
 
-  _filteredEvents() {
+  _isTaskEvent(ev) {
+    if (!ev) return false;
+    if (ev.eventType === 'task') return true;
+    if (this._extractLinkedTaskInfo(ev).taskId) return true;
+    if (ev.source?.url && /tasks\.google\.com/i.test(ev.source.url)) return true;
+    return false;
+  }
+
+  _filteredEvents({ includeAllDayTasks = false } = {}) {
     return this.events.filter((ev) => {
       if (ev._calendarId && this.hiddenCalendars.has(ev._calendarId)) return false;
       if (ev.eventLabelId && ev._calendarId && this.hiddenLabels.has(this._labelKey(ev._calendarId, ev.eventLabelId))) {
         return false;
+      }
+      if (!this.showTasks && this._isTaskEvent(ev)) {
+        if (!(includeAllDayTasks && this._isAllDay(ev))) return false;
       }
       if (this.filterText) {
         const lbl = this._eventLabel(ev);
@@ -710,9 +721,9 @@ export class CalendarWidget {
     });
   }
 
-  _tasksByDateMap() {
+  _tasksByDateMap({ includeHidden = false } = {}) {
     const map = new Map();
-    if (!this.showTasks || !this.getTasks) return map;
+    if ((!includeHidden && !this.showTasks) || !this.getTasks) return map;
     for (const t of this.getTasks() || []) {
       if (!t.due) continue;
       if (this.filterText && !`${t.title || ''} ${t.notes || ''}`.toLowerCase().includes(this.filterText)) continue;
@@ -763,8 +774,11 @@ export class CalendarWidget {
 
   _renderTimeGrid(days) {
     const todayYmd = toYmd(new Date());
-    const events = this._filteredEvents();
-    const tasksByDate = this._tasksByDateMap();
+    const allDayEvents = this._filteredEvents({ includeAllDayTasks: true });
+    const events = this._filteredEvents({ includeAllDayTasks: false });
+    // Keep all-day tasks in the All day / Tasks bar even when the calendar-grid Tasks toggle is off
+    const allDayTasksByDate = this._tasksByDateMap({ includeHidden: true });
+    const timedTasksByDate = this._tasksByDateMap({ includeHidden: false });
     const colTemplate = `56px repeat(${days.length}, minmax(0, 1fr))`;
 
     const headerCells = days
@@ -784,8 +798,8 @@ export class CalendarWidget {
     const alldayCells = days
       .map((d) => {
         const ymd = toYmd(d);
-        const allDayEvs = events.filter((ev) => this._isAllDay(ev) && this._eventDateYmd(ev) === ymd);
-        const allDayTasks = (tasksByDate.get(ymd) || []).filter((t) => !t.dueTime);
+        const allDayEvs = allDayEvents.filter((ev) => this._isAllDay(ev) && this._eventDateYmd(ev) === ymd);
+        const allDayTasks = (allDayTasksByDate.get(ymd) || []).filter((t) => !t.dueTime);
 
         const evPills = allDayEvs
           .map((ev) => {
@@ -877,8 +891,8 @@ export class CalendarWidget {
           })
           .join('');
 
-        // Timed tasks placed directly at their scheduled time on the hourly grid
-        const timedTasks = (tasksByDate.get(ymd) || []).filter((t) => Boolean(t.dueTime));
+        // Timed tasks placed directly at their scheduled time on the hourly grid (controlled by Tasks toggle)
+        const timedTasks = (timedTasksByDate.get(ymd) || []).filter((t) => Boolean(t.dueTime));
         const taskBlocks = timedTasks
           .map((t) => {
             const [hh, mm] = t.dueTime.split(':').map(Number);

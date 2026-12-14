@@ -648,6 +648,7 @@ code {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .cal-dropdown-wrap { position: relative; }
@@ -710,6 +711,12 @@ code {
 }
 .cal-task-block:hover { background: rgba(138, 180, 248, 0.34); }
 .cal-task-block.completed { opacity: 0.55; text-decoration: line-through; }
+.cal-task-block > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .cal-arrows {
   display: inline-flex;
@@ -737,6 +744,7 @@ code {
   border-bottom: 1px solid var(--border);
   background: var(--bg-surface);
   flex-shrink: 0;
+  padding-right: 6px;
 }
 
 .timegrid-gutter-head {
@@ -788,6 +796,9 @@ code {
   border-bottom: 1px solid var(--border-strong);
   background: var(--bg-surface-2);
   flex-shrink: 0;
+  max-height: 124px;
+  overflow-y: auto;
+  padding-right: 6px;
 }
 .allday-gutter {
   font-size: 10px;
@@ -803,6 +814,8 @@ code {
   flex-direction: column;
   gap: 3px;
   min-height: 28px;
+  min-width: 0;
+  overflow: hidden;
 }
 .allday-cell:last-child { border-right: none; }
 
@@ -819,6 +832,13 @@ code {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+.cal-pill > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cal-pill.task-pill {
   background: rgba(129, 140, 248, 0.22);
@@ -1067,7 +1087,8 @@ code {
 }
 .panel-header:hover { background: var(--bg-hover); }
 .side-panel.collapsed .panel-header,
-.keep-window.collapsed .panel-header { border-bottom-color: transparent; }
+.keep-window.collapsed .panel-header,
+.gmail-window.collapsed .panel-header { border-bottom-color: transparent; }
 
 .panel-title-group {
   display: flex;
@@ -1418,6 +1439,14 @@ code {
   100% { left: 100%; }
 }
 
+.gmail-header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.gmail-header .panel-actions {
+  flex-wrap: wrap;
+}
+
 .gmail-workspace {
   display: grid;
   grid-template-columns: 1fr;
@@ -1431,6 +1460,7 @@ code {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
   overflow-y: auto;
   transition: opacity 120ms ease;
 }
@@ -1608,6 +1638,7 @@ code {
   flex-direction: column;
   gap: 10px;
   height: 100%;
+  min-height: 0;
   overflow-y: auto;
   background: var(--bg-input);
 }
@@ -2135,14 +2166,50 @@ code {
     max-height: none;
     min-height: 0;
   }
+  .right-sidebar .side-panel {
+    max-height: 380px;
+  }
   .gmail-workspace.reading {
     grid-template-columns: 1fr;
+    height: auto;
   }
-  .gmail-reader {
+  .gmail-workspace.reading .gmail-list {
+    height: 220px;
+  }
+  .gmail-workspace.reading .gmail-reader {
+    height: 360px;
     border-left: none;
     border-top: 1px solid var(--border);
   }
   .gmail-row {
     grid-template-columns: 26px 125px minmax(0, 1fr) 112px;
+  }
+}
+
+@media (max-width: 640px) {
+  .workspace-shell {
+    padding: 8px 8px 20px;
+  }
+  .topbar-left {
+    min-width: 0;
+  }
+  .search-box {
+    max-width: none;
+    min-width: 0;
+  }
+  .gmail-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gmail-tab {
+    padding: 9px 10px;
+    font-size: 12px;
+  }
+  .gmail-row {
+    grid-template-columns: 24px 102px minmax(0, 1fr) 82px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .gmail-row-right {
+    width: 82px;
   }
 }
