@@ -73,12 +73,13 @@ function addDays(date, n) {
 }
 
 export class CalendarWidget {
-  constructor({ getTasks, findTaskById, resolveTaskById, onToggleTask, onDeleteTask, onRequestCreate }) {
+  constructor({ getTasks, findTaskById, resolveTaskById, onToggleTask, onDeleteTask, onSetTaskTime, onRequestCreate }) {
     this.getTasks = getTasks;
     this.findTaskById = findTaskById;
     this.resolveTaskById = resolveTaskById;
     this.onToggleTask = onToggleTask;
     this.onDeleteTask = onDeleteTask;
+    this.onSetTaskTime = onSetTaskTime;
     this.onRequestCreate = onRequestCreate;
 
     this.view = loadJSON(CAL_VIEW_KEY, 'week'); // 'day' | 'week' | 'month' | 'schedule'
@@ -272,6 +273,17 @@ export class CalendarWidget {
       if (!this._activeDetailTask) return;
       const done = this._activeDetailTask.status !== 'completed';
       await this.onToggleTask?.(this._activeDetailTask.id, done, this._activeDetailTask._listId);
+      close();
+    });
+    document.getElementById('detail-task-time-save')?.addEventListener('click', () => {
+      if (!this._activeDetailTask) return;
+      const val = document.getElementById('detail-task-time-input')?.value || '';
+      this.onSetTaskTime?.(this._activeDetailTask.id, val, this._activeDetailTask._listId);
+      close();
+    });
+    document.getElementById('detail-task-time-clear')?.addEventListener('click', () => {
+      if (!this._activeDetailTask) return;
+      this.onSetTaskTime?.(this._activeDetailTask.id, '', this._activeDetailTask._listId);
       close();
     });
     document.getElementById('detail-delete-btn')?.addEventListener('click', async () => {
@@ -1693,6 +1705,13 @@ export class CalendarWidget {
       timeEl.textContent = 'No due date';
     }
 
+    const timeRow = document.getElementById('detail-task-time-row');
+    const timeInput = document.getElementById('detail-task-time-input');
+    if (timeRow && timeInput) {
+      timeInput.value = task.dueTime || '';
+      timeRow.classList.remove('hidden');
+    }
+
     document.getElementById('detail-location')?.classList.add('hidden');
 
     const descEl = document.getElementById('detail-description');
@@ -1773,6 +1792,7 @@ export class CalendarWidget {
     }
 
     const timeEl = document.getElementById('detail-time');
+    document.getElementById('detail-task-time-row')?.classList.add('hidden');
     if (this._isAllDay(ev)) {
       timeEl.textContent = `All day · ${ev.start.date}`;
     } else {

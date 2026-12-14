@@ -1,5 +1,5 @@
 // ==========================================================================
-// Daily Hub — Site Owner OAuth Configuration (Public Client IDs Only)
+// WrenDash — Site Owner OAuth Configuration (Public Client IDs Only)
 // ==========================================================================
 // Set these ONCE before pushing to GitHub Pages so visitors never have to
 // paste any keys — they just click "Sign in with Google" or "Connect Spotify".

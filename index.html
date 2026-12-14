@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Daily Hub — Google Workspace &amp; Spotify</title>
+  <title>WrenDash — Google Workspace &amp; Spotify</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111827'/%3E%3Crect x='5' y='6' width='22' height='21' rx='4' fill='none' stroke='%2338bdf8' stroke-width='2.2'/%3E%3Cline x1='5' y1='12' x2='27' y2='12' stroke='%2338bdf8' stroke-width='2'/%3E%3Crect x='9' y='15' width='6' height='4' rx='1' fill='%23818cf8'/%3E%3Crect x='17' y='19' width='6' height='4' rx='1' fill='%23f59e0b'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -15,7 +15,7 @@
         <div class="brand">
           <div class="brand-cal-icon" id="brand-today-num" aria-hidden="true">14</div>
           <div>
-            <h1>Daily Hub</h1>
+            <h1>WrenDash</h1>
             <span id="live-clock" class="muted tiny">Loading…</span>
           </div>
         </div>
@@ -609,6 +609,12 @@
           <div id="detail-label-badge" class="detail-cal-badge hidden"></div>
         </div>
         <div id="detail-time" class="detail-line"></div>
+        <div id="detail-task-time-row" class="detail-task-time-row hidden">
+          <label class="muted tiny" for="detail-task-time-input">Schedule time:</label>
+          <input id="detail-task-time-input" type="time" aria-label="Task time" />
+          <button id="detail-task-time-save" type="button" class="btn btn-subtle btn-xs">Set</button>
+          <button id="detail-task-time-clear" type="button" class="btn btn-subtle btn-xs">All day</button>
+        </div>
         <div id="detail-location" class="detail-line hidden"></div>
         <div id="detail-description" class="detail-desc hidden"></div>
         <div class="detail-actions">
@@ -668,8 +674,8 @@
           <li>
             <strong>Download &amp; unzip the extension</strong>
             <div class="step-action">
-              <a href="./wrendash-keep-extension.zip?v=1.7.0" download="wrendash-keep-extension.zip" class="btn btn-primary btn-sm">
-                Download Extension v1.7.0 (.zip)
+              <a href="./wrendash-keep-extension.zip?v=1.7.1" download="wrendash-keep-extension.zip" class="btn btn-primary btn-sm">
+                Download Extension v1.7.1 (.zip)
               </a>
             </div>
           </li>

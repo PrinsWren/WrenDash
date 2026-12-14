@@ -42,6 +42,7 @@ class DailyWorkspaceApp {
       resolveTaskById: (taskId, ev) => this.tasksWidget.resolveTaskById(taskId, ev),
       onToggleTask: (id, done, listId) => this.tasksWidget.toggleTask(id, done, listId),
       onDeleteTask: (id, listId) => this.tasksWidget.deleteTask(id, listId),
+      onSetTaskTime: (id, dueTime, listId) => this.tasksWidget.setTaskTime(id, dueTime, listId),
       onRequestCreate: (opts) => this.openCreateModal(opts),
     });
 
@@ -655,7 +656,7 @@ class DailyWorkspaceApp {
     const el = document.getElementById('settings-extension-status');
     if (!el) return;
     if (extensionBridge.connected) {
-      el.textContent = `Connected to Daily Hub Companion Extension (v${extensionBridge.version || '1.0'}).`;
+      el.textContent = `Connected to WrenDash Keep Companion (v${extensionBridge.version || '1.0'}).`;
       el.style.borderColor = 'rgba(34, 197, 94, 0.45)';
     } else {
       el.textContent = 'Extension not detected. Load daily-dashboard/extension in chrome://extensions if needed.';

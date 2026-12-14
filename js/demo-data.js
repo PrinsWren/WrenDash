@@ -78,7 +78,7 @@ export function createDemoData() {
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
         eventLabelId: 'lbl-launch',
-        description: 'Key milestone week for launching the Daily Hub dashboard.',
+        description: 'Key milestone week for launching the WrenDash dashboard.',
       },
       {
         id: 'demo-ev-zero-task',

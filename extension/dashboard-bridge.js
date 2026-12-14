@@ -1,4 +1,4 @@
-// Content script injected into the Daily Hub dashboard page (GitHub Pages or localhost).
+// Content script injected into the WrenDash dashboard page (GitHub Pages or localhost).
 // Relays messages strictly between the dashboard window and the extension service worker.
 
 (() => {

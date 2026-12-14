@@ -207,9 +207,8 @@ export class KeepWidget {
   _subscribeBridge() {
     extensionBridge.subscribe((msg) => {
       if (msg.type === 'PONG' && !this.isSyncing) {
-        // Silent zero-tab sync when cache is already populated for this extension version
-        const needsInitialCache = !this.extNotes.length || this.cachedExtVersion !== (extensionBridge.version || '');
-        this._triggerSync({ allowTabFallback: needsInitialCache });
+        // Never pop open a Keep tab on page reload once notes are cached (only if cache is completely empty)
+        this._triggerSync({ allowTabFallback: !this.extNotes.length });
         return;
       }
       if (msg.type === 'KEEP_DATA') {

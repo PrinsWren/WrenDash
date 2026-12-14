@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Daily Hub — Google Calendar-Style Workspace + Side Tasks + Bottom Keep + Top-Right Spotify
+   WrenDash — Google Calendar-Style Workspace + Side Tasks & Keep + Bottom Gmail + Top-Right Spotify
    ========================================================================== */
 
 :root {
@@ -109,11 +109,12 @@ code {
 .icon-sm { width: 14px; height: 14px; flex-shrink: 0; }
 .icon-xs { width: 12px; height: 12px; flex-shrink: 0; }
 
-/* Workspace Shell */
+/* Workspace Shell — Full Screen Width */
 .workspace-shell {
-  max-width: 1720px;
-  margin: 0 auto;
-  padding: 10px 14px 28px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 10px 14px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -610,7 +611,7 @@ code {
    ========================================================================== */
 .main-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 400px);
   gap: 12px;
   align-items: stretch;
 }
@@ -2263,6 +2264,17 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
 .detail-head-row { display: flex; align-items: center; gap: 9px; }
 .detail-dot { width: 12px; height: 12px; border-radius: 4px; flex-shrink: 0; }
 .detail-line { font-size: 13px; color: var(--text-secondary); }
+.detail-task-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.detail-task-time-row input[type="time"] {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 12px;
+}
 .detail-desc {
   font-size: 13px;
   padding: 9px 11px;

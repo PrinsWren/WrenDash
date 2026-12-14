@@ -112,10 +112,25 @@ export class TasksWidget {
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  _extractTimeFromNotes(notes) {
+    if (!notes || typeof notes !== 'string') return '';
+    // Supports "@11:30", "⏰ 11:30", "@2:30pm", "⏰ 8:30am" inside Google Tasks notes
+    const m = notes.match(/(?:^|[\s(])(?:⏰\s*|@)(\d{1,2}):(\d{2})(?:\s*(am|pm))?\b/i);
+    if (!m) return '';
+    let hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (Number.isNaN(hh) || Number.isNaN(mm) || mm > 59) return '';
+    const mer = (m[3] || '').toLowerCase();
+    if (mer === 'pm' && hh < 12) hh += 12;
+    else if (mer === 'am' && hh === 12) hh = 0;
+    if (hh > 23) return '';
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  }
+
   _hydrateTimes(list, listMeta = null) {
     return list.map((t) => ({
       ...t,
-      dueTime: t.dueTime || this.taskTimes[t.id] || this._extractTimeFromDue(t.due) || '',
+      dueTime: t.dueTime || this.taskTimes[t.id] || this._extractTimeFromDue(t.due) || this._extractTimeFromNotes(t.notes) || '',
       _listId: listMeta?.id ?? t._listId ?? this.activeListId,
       _listTitle: listMeta?.title ?? t._listTitle ?? '',
     }));
@@ -425,6 +440,28 @@ export class TasksWidget {
       if (idx !== -1) return { listId: lid, items, idx, task: items[idx] };
     }
     return null;
+  }
+
+  setTaskTime(taskId, dueTime = '', listId = null) {
+    const clean = typeof dueTime === 'string' && /^\d{1,2}:\d{2}$/.test(dueTime.trim()) ? dueTime.trim() : '';
+    if (clean) {
+      this.taskTimes[taskId] = clean;
+    } else {
+      delete this.taskTimes[taskId];
+    }
+    saveJSON(TASK_TIMES_KEY, this.taskTimes);
+
+    const located = this._locateTask(taskId, listId);
+    if (located) {
+      located.task.dueTime = clean;
+      if (located.listId === this.activeListId) {
+        const activeMatch = this.tasks.find((t) => t.id === taskId);
+        if (activeMatch) activeMatch.dueTime = clean;
+      }
+    }
+    this.render();
+    this.onTasksChanged?.();
+    showToast(clean ? `Task moved to ${clean}` : 'Task moved to All day');
   }
 
   async toggleTask(taskId, completed, listId = null) {

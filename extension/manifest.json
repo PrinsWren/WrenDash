@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Daily Hub Keep Companion",
-  "version": "1.7.0",
-  "description": "Local-only background Google Keep sync for Daily Hub — zero-tab preload sync, instant local cache, label filtering, and note creation.",
+  "name": "WrenDash Keep Companion",
+  "version": "1.7.1",
+  "description": "Local-only background Google Keep sync for WrenDash — instant local cache, archived notes, label filtering, and note creation.",
   "permissions": [
     "tabs",
     "scripting",

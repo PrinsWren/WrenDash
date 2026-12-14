@@ -1,4 +1,4 @@
-// Lightweight bridge between Daily Hub (GitHub Pages) and the optional Companion Extension
+// Lightweight bridge between WrenDash (GitHub Pages) and the optional Companion Extension
 // Used only for background Google Keep sync if Google restricts Keep REST API on personal accounts.
 
 const APP_SOURCE = 'daily-dashboard-app';

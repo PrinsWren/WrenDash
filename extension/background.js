@@ -1,4 +1,4 @@
-// Daily Hub Companion Extension v1.7.0 — Reliable Google Keep Sync + Archived Notes + Persistent Local Cache
+// WrenDash Keep Companion v1.7.1 — Reliable Google Keep Sync + Archived Notes + Persistent Local Cache
 // - Full notes (titles, bodies, checklists, colors, pins, labels, archived notes) come from Keep's rendered DOM.
 // - Single sync caches BOTH active (#home) and archived (#archive) notes upfront so Show More,
 //   label filtering, and the Archived toggle are 100% instant & zero-tab.
