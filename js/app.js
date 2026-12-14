@@ -39,6 +39,7 @@ class DailyWorkspaceApp {
     this.calendarWidget = new CalendarWidget({
       getTasks: () => this.tasksWidget.getTasks(),
       onToggleTask: (id, done) => this.tasksWidget.toggleTask(id, done),
+      onDeleteTask: (id) => this.tasksWidget.deleteTask(id),
       onRequestCreate: (opts) => this.openCreateModal(opts),
     });
 

@@ -70,6 +70,8 @@ export class MailWidget {
     this.folder = 'inbox'; // 'inbox' | 'unread' | 'starred' | 'sent' | 'all'
     this.category = 'primary'; // 'primary' | 'promotions' | 'social' | 'updates'
     this.threads = [];
+    this.cache = new Map(); // `${folder}:${category}` -> { threads, fetchedAt }
+    this._fetchSeq = 0;
     this.tabUnreadCounts = { primary: 0, promotions: 0, social: 0, updates: 0 };
     this.selectedId = null;
     this.replyThreadId = null;
@@ -83,6 +85,7 @@ export class MailWidget {
     this.folderToggle = document.getElementById('gmail-folder-toggle');
     this.workspaceEl = document.getElementById('gmail-workspace');
     this.readerEl = document.getElementById('gmail-reader');
+    this.loadingBar = document.getElementById('gmail-loading-bar');
 
     this._bindControls();
     this._bindComposeModal();
@@ -92,7 +95,9 @@ export class MailWidget {
     this.tabsBar?.addEventListener('click', async (e) => {
       const tab = e.target.closest('button[data-category]');
       if (!tab) return;
-      this.category = tab.dataset.category;
+      const nextCat = tab.dataset.category;
+      if (nextCat === this.category && this.folder === 'inbox') return;
+      this.category = nextCat;
       this.tabsBar.querySelectorAll('.gmail-tab').forEach((b) => {
         const active = b === tab;
         b.classList.toggle('active', active);
@@ -100,7 +105,7 @@ export class MailWidget {
       });
       this._closeReader();
       if (googleAuth.isSignedIn()) {
-        await this._fetchLiveThreads();
+        await this._loadActiveView({ forceRefresh: false });
       } else {
         this.render();
       }
@@ -109,18 +114,21 @@ export class MailWidget {
     this.folderToggle?.addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-folder]');
       if (!btn) return;
-      this.folder = btn.dataset.folder;
+      const nextFolder = btn.dataset.folder;
+      if (nextFolder === this.folder) return;
+      this.folder = nextFolder;
       this.folderToggle.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
       this.tabsBar?.classList.toggle('hidden', this.folder !== 'inbox');
       this._closeReader();
       if (googleAuth.isSignedIn()) {
-        await this._fetchLiveThreads();
+        await this._loadActiveView({ forceRefresh: false });
       } else {
         this.render();
       }
     });
 
     document.getElementById('gmail-refresh-btn')?.addEventListener('click', async () => {
+      this.cache.clear();
       await this.refresh({ demoMode: this.demoMode, demoData: this.demoData });
       showToast('Gmail refreshed');
     });
@@ -304,9 +312,14 @@ export class MailWidget {
     this.demoData = demoData;
 
     if (googleAuth.isSignedIn()) {
-      await Promise.all([this._fetchLiveThreads(), this._fetchCategoryUnreadCounts()]);
+      await Promise.all([this._loadActiveView({ forceRefresh: true }), this._fetchCategoryUnreadCounts()]);
+      // Warm the remaining Inbox category tabs in the background so switching is instant
+      this._prefetchInboxCategories();
       return;
     }
+
+    this.cache.clear();
+    this._setLoading(false);
 
     if (demoMode && demoData) {
       this.threads = demoData.mail;
@@ -323,12 +336,21 @@ export class MailWidget {
       '<div class="empty-state">Sign in with Google to load your Gmail threads (Primary, Promotions, Social, Updates).</div>';
   }
 
-  _buildGmailQuery() {
-    if (this.folder === 'unread') return 'in:inbox is:unread';
-    if (this.folder === 'starred') return 'is:starred';
-    if (this.folder === 'sent') return 'in:sent';
-    if (this.folder === 'all') return '';
-    return `in:inbox category:${this.category}`;
+  _viewKey(folder = this.folder, category = this.category) {
+    return folder === 'inbox' ? `inbox:${category}` : folder;
+  }
+
+  _setLoading(active) {
+    this.loadingBar?.classList.toggle('active', Boolean(active));
+    this.container?.classList.toggle('is-loading', Boolean(active));
+  }
+
+  _buildGmailQuery(folder = this.folder, category = this.category) {
+    if (folder === 'unread') return 'in:inbox is:unread';
+    if (folder === 'starred') return 'is:starred';
+    if (folder === 'sent') return 'in:sent';
+    if (folder === 'all') return '';
+    return `in:inbox category:${category}`;
   }
 
   async _fetchCategoryUnreadCounts() {
@@ -349,78 +371,141 @@ export class MailWidget {
     }
   }
 
-  async _fetchLiveThreads() {
-    this.container.innerHTML = '<div class="empty-state">Loading Gmail…</div>';
-    try {
-      const q = this._buildGmailQuery();
-      const params = new URLSearchParams({ maxResults: '20' });
-      if (q) params.set('q', q);
+  async _fetchThreadsFor(folder, category) {
+    const q = this._buildGmailQuery(folder, category);
+    const params = new URLSearchParams({ maxResults: '20' });
+    if (q) params.set('q', q);
 
-      const list = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/threads?${params}`);
-      const ids = (list.threads || []).map((t) => t.id);
-      if (!ids.length) {
-        this.threads = [];
-        this.render();
-        return;
+    const list = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/threads?${params}`);
+    const ids = (list.threads || []).map((t) => t.id);
+    if (!ids.length) return [];
+
+    const details = await Promise.all(
+      ids.map((id) =>
+        googleAuth.fetchJson(
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
+            id
+          )}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`
+        )
+      )
+    );
+
+    const myEmail = (googleAuth.userEmail || '').toLowerCase();
+
+    return details.map((t) => {
+      const msgs = t.messages || [];
+      const first = msgs[0] || {};
+      const last = msgs[msgs.length - 1] || first;
+      const getH = (m, name) =>
+        (m.payload?.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+
+      // Build Gmail-style combined participant list (e.g. "Sam, me")
+      const participants = [];
+      let replyToEmail = '';
+      for (const m of msgs) {
+        const parsed = parseFromHeader(getH(m, 'from'));
+        const isMe = myEmail && parsed.email.toLowerCase() === myEmail;
+        const display = isMe ? 'me' : parsed.name.split(/\s+/)[0] || parsed.name;
+        if (!isMe && parsed.email) replyToEmail = parsed.email;
+        const label = msgs.length === 1 ? (isMe ? 'me' : parsed.name) : display;
+        if (!participants.includes(label)) participants.push(label);
       }
 
-      const details = await Promise.all(
-        ids.map((id) =>
-          googleAuth.fetchJson(
-            `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
-              id
-            )}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`
-          )
-        )
-      );
+      const firstFrom = parseFromHeader(getH(first, 'from'));
+      const subject = getH(first, 'subject') || getH(last, 'subject') || '(No subject)';
+      const date = getH(last, 'date') || new Date(Number(last.internalDate || Date.now())).toISOString();
+      const unread = msgs.some((m) => (m.labelIds || []).includes('UNREAD'));
+      const starred = msgs.some((m) => (m.labelIds || []).includes('STARRED'));
 
-      const myEmail = (googleAuth.userEmail || '').toLowerCase();
+      return {
+        id: t.id,
+        category,
+        folder,
+        from: participants.slice(0, 3).join(', ') || firstFrom.name,
+        fromEmail: firstFrom.email,
+        replyToEmail: replyToEmail || firstFrom.email,
+        subject,
+        snippet: this._decodeEntities(last.snippet || t.snippet || ''),
+        messageCount: msgs.length,
+        fullMessages: null,
+        date,
+        unread,
+        starred,
+      };
+    });
+  }
 
-      this.threads = details.map((t) => {
-        const msgs = t.messages || [];
-        const first = msgs[0] || {};
-        const last = msgs[msgs.length - 1] || first;
-        const getH = (m, name) =>
-          (m.payload?.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+  async _loadActiveView({ forceRefresh = false } = {}) {
+    const folder = this.folder;
+    const category = this.category;
+    const key = this._viewKey(folder, category);
+    const seq = ++this._fetchSeq;
+    const cached = this.cache.get(key);
 
-        // Build Gmail-style combined participant list (e.g. "Sam, me")
-        const participants = [];
-        let replyToEmail = '';
-        for (const m of msgs) {
-          const parsed = parseFromHeader(getH(m, 'from'));
-          const isMe = myEmail && parsed.email.toLowerCase() === myEmail;
-          const display = isMe ? 'me' : parsed.name.split(/\s+/)[0] || parsed.name;
-          if (!isMe && parsed.email) replyToEmail = parsed.email;
-          const label = msgs.length === 1 ? (isMe ? 'me' : parsed.name) : display;
-          if (!participants.includes(label)) participants.push(label);
-        }
-
-        const firstFrom = parseFromHeader(getH(first, 'from'));
-        const subject = getH(first, 'subject') || getH(last, 'subject') || '(No subject)';
-        const date = getH(last, 'date') || new Date(Number(last.internalDate || Date.now())).toISOString();
-        const unread = msgs.some((m) => (m.labelIds || []).includes('UNREAD'));
-        const starred = msgs.some((m) => (m.labelIds || []).includes('STARRED'));
-
-        return {
-          id: t.id,
-          category: this.category,
-          folder: this.folder,
-          from: participants.slice(0, 3).join(', ') || firstFrom.name,
-          fromEmail: firstFrom.email,
-          replyToEmail: replyToEmail || firstFrom.email,
-          subject,
-          snippet: this._decodeEntities(last.snippet || t.snippet || ''),
-          messageCount: msgs.length,
-          fullMessages: null,
-          date,
-          unread,
-          starred,
-        };
-      });
-
+    if (cached && !forceRefresh) {
+      // Instant render from cache — zero delay, zero layout shift!
+      this.threads = cached.threads;
       this.render();
+      if (Date.now() - cached.fetchedAt < 60000) {
+        this._setLoading(false);
+        return;
+      }
+      // Silently refresh stale cache in the background without wiping rows
+      this._setLoading(true);
+      try {
+        const fresh = await this._fetchThreadsFor(folder, category);
+        this.cache.set(key, { threads: fresh, fetchedAt: Date.now() });
+        if (seq === this._fetchSeq) {
+          this.threads = fresh;
+          this.render();
+        }
+      } catch {
+        // Keep showing cached threads
+      } finally {
+        if (seq === this._fetchSeq) this._setLoading(false);
+      }
+      return;
+    }
+
+    // Not cached yet (or forced refresh): show non-shifting loading bar and preserve height
+    this._setLoading(true);
+    if (!this.threads.length) {
+      this.container.innerHTML = '<div class="empty-state">Loading Gmail…</div>';
+    }
+    try {
+      const threads = await this._fetchThreadsFor(folder, category);
+      this.cache.set(key, { threads, fetchedAt: Date.now() });
+      if (seq === this._fetchSeq) {
+        this.threads = threads;
+        this.render();
+      }
     } catch (err) {
-      this.container.innerHTML = `<div class="empty-state">Gmail error: ${escapeHtml(err.message)}</div>`;
+      if (seq === this._fetchSeq) {
+        this.container.innerHTML = `<div class="empty-state">Gmail error: ${escapeHtml(err.message)}</div>`;
+      }
+    } finally {
+      if (seq === this._fetchSeq) this._setLoading(false);
+    }
+  }
+
+  async _prefetchInboxCategories() {
+    if (!googleAuth.isSignedIn()) return;
+    for (const cat of CATEGORIES) {
+      if (!googleAuth.isSignedIn()) return;
+      const key = this._viewKey('inbox', cat);
+      const cached = this.cache.get(key);
+      if (cached && Date.now() - cached.fetchedAt < 60000) continue;
+      try {
+        const threads = await this._fetchThreadsFor('inbox', cat);
+        this.cache.set(key, { threads, fetchedAt: Date.now() });
+        // If the user happened to switch onto this tab while it was prefetching, render immediately
+        if (this.folder === 'inbox' && this.category === cat && !this.threads.length) {
+          this.threads = threads;
+          this.render();
+        }
+      } catch {
+        // Non-critical background prefetch
+      }
     }
   }
 
@@ -459,6 +544,7 @@ export class MailWidget {
     const t = this.threads.find((item) => item.id === threadId);
     if (!t) return;
     t.starred = !t.starred;
+    this.cache.delete('starred');
     this.render();
 
     if (googleAuth.isSignedIn()) {
@@ -484,6 +570,7 @@ export class MailWidget {
     const nextUnread = forceRead === null ? !t.unread : !forceRead;
     if (t.unread === nextUnread) return;
     t.unread = nextUnread;
+    this.cache.delete('unread');
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     else {
       this.tabUnreadCounts[this.category] = Math.max(
@@ -516,6 +603,8 @@ export class MailWidget {
     if (idx === -1) return;
     const removed = this.threads[idx];
     this.threads.splice(idx, 1);
+    this.cache.delete('unread');
+    this.cache.delete('all');
     if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();
@@ -545,6 +634,8 @@ export class MailWidget {
     if (idx === -1) return;
     const removed = this.threads[idx];
     this.threads.splice(idx, 1);
+    this.cache.delete('unread');
+    this.cache.delete('all');
     if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();

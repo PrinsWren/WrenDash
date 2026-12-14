@@ -1249,8 +1249,43 @@ code {
 }
 
 .task-body { flex: 1; min-width: 0; }
+.task-row.has-expandable .task-body { cursor: pointer; }
 .task-title { font-size: 12.5px; font-weight: 500; word-break: break-word; }
-.task-notes { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.task-notes {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.task-notes.expandable:not(.expanded) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.task-expand-cue {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.task-row.has-expandable:hover .task-expand-cue {
+  text-decoration: underline;
+}
+
+.cal-task-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cal-task-check:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
 .task-due {
   font-size: 10.5px;
   padding: 1px 6px;
@@ -1360,10 +1395,33 @@ code {
 .gmail-tab[data-category="social"] .gmail-tab-badge     { background: rgba(14, 165, 233, 0.2); color: #38bdf8; }
 .gmail-tab[data-category="updates"] .gmail-tab-badge    { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
 
+.gmail-loading-bar {
+  height: 2px;
+  width: 100%;
+  background: transparent;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+}
+.gmail-loading-bar.active::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -35%;
+  width: 35%;
+  height: 100%;
+  background: var(--accent);
+  animation: gmail-slide 1s ease-in-out infinite;
+}
+@keyframes gmail-slide {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+
 .gmail-workspace {
   display: grid;
   grid-template-columns: 1fr;
-  min-height: 240px;
+  height: 390px;
 }
 .gmail-workspace.reading {
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -1372,8 +1430,12 @@ code {
 .gmail-list {
   display: flex;
   flex-direction: column;
-  max-height: 390px;
+  height: 100%;
   overflow-y: auto;
+  transition: opacity 120ms ease;
+}
+.gmail-list.is-loading {
+  opacity: 0.58;
 }
 
 .gmail-row {
@@ -1529,7 +1591,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 390px;
+  height: 100%;
   overflow-y: auto;
   background: var(--bg-input);
 }

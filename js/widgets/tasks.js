@@ -10,6 +10,7 @@ export class TasksWidget {
     this.activeListId = null;
     this.tasks = [];
     this.taskTimes = loadJSON(TASK_TIMES_KEY, {}); // { [taskId]: "14:30" }
+    this.expandedTaskIds = new Set();
     this.showCompleted = false;
     this.filterText = '';
     this.demoMode = false;
@@ -67,6 +68,17 @@ export class TasksWidget {
       const checkbox = e.target.closest('input.task-check');
       if (!checkbox) return;
       await this.toggleTask(checkbox.dataset.taskId, checkbox.checked);
+    });
+
+    // Click to expand/collapse long task descriptions
+    this.container?.addEventListener('click', (e) => {
+      if (e.target.closest('input.task-check')) return;
+      const expandable = e.target.closest('[data-expand-task]');
+      if (!expandable) return;
+      const id = expandable.dataset.expandTask;
+      if (this.expandedTaskIds.has(id)) this.expandedTaskIds.delete(id);
+      else this.expandedTaskIds.add(id);
+      this.render();
     });
   }
 
@@ -246,17 +258,16 @@ export class TasksWidget {
 
     if (googleAuth.isSignedIn() && this.activeListId) {
       try {
+        const body = completed
+          ? { status: 'completed' }
+          : { status: 'needsAction', completed: null };
         await googleAuth.fetchJson(
           `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks/${encodeURIComponent(
             taskId
           )}`,
           {
             method: 'PATCH',
-            body: JSON.stringify({
-              id: taskId,
-              status: nextStatus,
-              completed: completed ? new Date().toISOString() : null,
-            }),
+            body: JSON.stringify(body),
           }
         );
       } catch (err) {
@@ -265,6 +276,36 @@ export class TasksWidget {
         this.onTasksChanged?.();
         showToast(`Failed to update task: ${err.message}`);
       }
+    }
+  }
+
+  async deleteTask(taskId) {
+    const idx = this.tasks.findIndex((t) => t.id === taskId);
+    if (idx === -1) return;
+    const removed = this.tasks[idx];
+    this.tasks.splice(idx, 1);
+    delete this.taskTimes[taskId];
+    saveJSON(TASK_TIMES_KEY, this.taskTimes);
+    this.render();
+    this.onTasksChanged?.();
+
+    if (googleAuth.isSignedIn() && this.activeListId) {
+      try {
+        await googleAuth.fetchJson(
+          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks/${encodeURIComponent(
+            taskId
+          )}`,
+          { method: 'DELETE' }
+        );
+        showToast('Task deleted');
+      } catch (err) {
+        this.tasks.splice(idx, 0, removed);
+        this.render();
+        this.onTasksChanged?.();
+        showToast(`Failed to delete task: ${err.message}`);
+      }
+    } else {
+      showToast('Task deleted');
     }
   }
 
@@ -322,8 +363,11 @@ export class TasksWidget {
     const renderRow = (t) => {
       const done = t.status === 'completed';
       const due = this._formatDue(t.due, t.dueTime);
+      const notes = t.notes || '';
+      const isLong = notes.length > 85 || notes.includes('\n');
+      const isExpanded = this.expandedTaskIds.has(t.id);
       return `
-        <div class="task-row ${done ? 'completed' : ''}">
+        <div class="task-row ${done ? 'completed' : ''} ${isLong ? 'has-expandable' : ''}">
           <input
             type="checkbox"
             class="task-check"
@@ -331,9 +375,15 @@ export class TasksWidget {
             ${done ? 'checked' : ''}
             aria-label="Mark ${escapeHtml(t.title)} complete"
           />
-          <div class="task-body">
+          <div class="task-body" ${isLong ? `data-expand-task="${escapeHtml(t.id)}" title="${isExpanded ? 'Click to collapse' : 'Click to expand description'}"` : ''}>
             <div class="task-title">${escapeHtml(t.title || '(Untitled task)')}</div>
-            ${t.notes ? `<div class="task-notes">${escapeHtml(t.notes)}</div>` : ''}
+            ${
+              notes
+                ? `<div class="task-notes ${isLong ? 'expandable' : ''} ${isExpanded ? 'expanded' : ''}">${escapeHtml(notes)}</div>${
+                    isLong ? `<span class="task-expand-cue">${isExpanded ? 'Show less' : 'Show more'}</span>` : ''
+                  }`
+                : ''
+            }
           </div>
           ${
             due

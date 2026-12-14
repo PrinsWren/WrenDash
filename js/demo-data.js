@@ -196,7 +196,7 @@ export function createDemoData() {
         {
           id: 't1',
           title: 'Add Google OAuth Client ID in Settings',
-          notes: 'Authorize your GitHub Pages origin',
+          notes: 'Authorize your GitHub Pages origin in Google Cloud Console, confirm Calendar + Tasks + Gmail APIs are enabled, and double-check that your email is listed under OAuth test users before testing live sign-in.',
           status: 'needsAction',
           due: `${dateStrOffset(0)}T00:00:00.000Z`,
         },

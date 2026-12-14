@@ -65,9 +65,10 @@ function addDays(date, n) {
 }
 
 export class CalendarWidget {
-  constructor({ getTasks, onToggleTask, onRequestCreate }) {
+  constructor({ getTasks, onToggleTask, onDeleteTask, onRequestCreate }) {
     this.getTasks = getTasks;
     this.onToggleTask = onToggleTask;
+    this.onDeleteTask = onDeleteTask;
     this.onRequestCreate = onRequestCreate;
 
     this.view = loadJSON(CAL_VIEW_KEY, 'week'); // 'day' | 'week' | 'month' | 'schedule'
@@ -164,10 +165,21 @@ export class CalendarWidget {
 
     // Delegated clicks inside calendar grid
     this.viewport?.addEventListener('click', (e) => {
+      const taskToggle = e.target.closest('[data-cal-task-toggle]');
+      if (taskToggle) {
+        e.stopPropagation();
+        const host = taskToggle.closest('[data-cal-task-id]');
+        if (host) {
+          this.onToggleTask?.(host.dataset.calTaskId, host.dataset.completed !== 'true');
+        }
+        return;
+      }
+
       const taskEl = e.target.closest('[data-cal-task-id]');
       if (taskEl) {
         e.stopPropagation();
-        this.onToggleTask?.(taskEl.dataset.calTaskId, taskEl.dataset.completed !== 'true');
+        const task = (this.getTasks?.() || []).find((t) => t.id === taskEl.dataset.calTaskId);
+        if (task) this._openTaskDetail(task);
         return;
       }
 
@@ -215,7 +227,18 @@ export class CalendarWidget {
     modal?.addEventListener('click', (e) => {
       if (e.target === modal) close();
     });
+    document.getElementById('detail-complete-task-btn')?.addEventListener('click', async () => {
+      if (!this._activeDetailTask) return;
+      const done = this._activeDetailTask.status !== 'completed';
+      await this.onToggleTask?.(this._activeDetailTask.id, done);
+      close();
+    });
     document.getElementById('detail-delete-btn')?.addEventListener('click', async () => {
+      if (this._activeDetailTask) {
+        await this.onDeleteTask?.(this._activeDetailTask.id);
+        close();
+        return;
+      }
       if (!this._activeDetailEvent) return;
       await this.deleteEvent(this._activeDetailEvent);
       close();
@@ -754,8 +777,8 @@ export class CalendarWidget {
             const done = t.status === 'completed';
             return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
               t.id
-            )}" data-completed="${done}" title="Click to toggle task">
-              <span>${done ? '✓' : '○'}</span><span>${escapeHtml(t.title)}</span>
+            )}" data-completed="${done}" title="${escapeHtml(t.title)} — click to view details">
+              <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span><span>${escapeHtml(t.title)}</span>
             </div>`;
           })
           .join('');
@@ -839,9 +862,9 @@ export class CalendarWidget {
                 data-cal-task-id="${escapeHtml(t.id)}"
                 data-completed="${done}"
                 style="top:${topPx}px;height:24px"
-                title="Task at ${escapeHtml(t.dueTime)} — click to toggle"
+                title="${escapeHtml(t.title)} (${escapeHtml(t.dueTime)}) — click to view details"
               >
-                <span>${done ? '✓' : '○'}</span>
+                <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span>
                 <span>${escapeHtml(t.dueTime)} ${escapeHtml(t.title)}</span>
               </div>
             `;
@@ -951,8 +974,8 @@ export class CalendarWidget {
           const prefix = t.dueTime ? `${t.dueTime} ` : '';
           return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
             t.id
-          )}" data-completed="${done}">
-            <span>${done ? '✓' : '○'}</span><span>${escapeHtml(prefix + t.title)}</span>
+          )}" data-completed="${done}" title="${escapeHtml(t.title)} — click to view details">
+            <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span><span>${escapeHtml(prefix + t.title)}</span>
           </div>`;
         })
         .join('');
@@ -1040,7 +1063,7 @@ export class CalendarWidget {
               <div class="schedule-row" data-cal-task-id="${escapeHtml(t.id)}" data-completed="${done}">
                 <span class="schedule-dot" style="background:var(--c-tasks)"></span>
                 <span class="schedule-time">${t.dueTime ? escapeHtml(t.dueTime) : 'Task'}</span>
-                <span class="schedule-title" style="${done ? 'text-decoration:line-through;opacity:0.55' : ''}">${done ? '✓ ' : '○ '}${escapeHtml(t.title)}</span>
+                <span class="schedule-title" style="${done ? 'text-decoration:line-through;opacity:0.55' : ''}"><span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span> ${escapeHtml(t.title)}</span>
               </div>
             `;
           })
@@ -1060,12 +1083,73 @@ export class CalendarWidget {
     this.viewport.innerHTML = `<div class="schedule-list">${html}</div>`;
   }
 
+  _openTaskDetail(task) {
+    this._activeDetailEvent = null;
+    this._activeDetailTask = task;
+    const modal = document.getElementById('event-detail-modal');
+    const done = task.status === 'completed';
+
+    document.getElementById('detail-title').textContent = task.title || '(Untitled task)';
+    document.getElementById('detail-color-dot').style.background = 'var(--c-tasks)';
+
+    const calBadge = document.getElementById('detail-calendar-badge');
+    if (calBadge) {
+      calBadge.innerHTML = `<span class="cal-filter-dot" style="background:var(--c-tasks)"></span><span>Google Tasks${
+        done ? ' · Completed' : ''
+      }</span>`;
+      calBadge.classList.remove('hidden');
+    }
+    document.getElementById('detail-label-badge')?.classList.add('hidden');
+
+    const timeEl = document.getElementById('detail-time');
+    if (task.due) {
+      const [y, m, d] = task.due.slice(0, 10).split('-').map(Number);
+      const dueDate = new Date(y, m - 1, d);
+      const dateTxt = dueDate.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+      timeEl.textContent = task.dueTime ? `${dateTxt} · ${task.dueTime}` : `${dateTxt} · All-day task`;
+    } else {
+      timeEl.textContent = 'No due date';
+    }
+
+    document.getElementById('detail-location')?.classList.add('hidden');
+
+    const descEl = document.getElementById('detail-description');
+    if (descEl) {
+      if (task.notes) {
+        descEl.textContent = task.notes;
+        descEl.classList.remove('hidden');
+      } else {
+        descEl.textContent = 'No description added for this task.';
+        descEl.classList.remove('hidden');
+      }
+    }
+
+    document.getElementById('detail-join-btn')?.classList.add('hidden');
+
+    const completeBtn = document.getElementById('detail-complete-task-btn');
+    if (completeBtn) {
+      completeBtn.textContent = done ? 'Mark incomplete' : 'Mark completed';
+      completeBtn.classList.remove('hidden');
+    }
+
+    const gcalBtn = document.getElementById('detail-gcal-link');
+    if (gcalBtn) {
+      gcalBtn.href = 'https://tasks.google.com';
+      gcalBtn.textContent = 'Open in Google Tasks';
+      gcalBtn.classList.remove('hidden');
+    }
+
+    modal?.classList.remove('hidden');
+  }
+
   _openEventDetail(ev) {
+    this._activeDetailTask = null;
     this._activeDetailEvent = ev;
     const modal = document.getElementById('event-detail-modal');
     const color = this._eventColor(ev);
     document.getElementById('detail-title').textContent = ev.summary || '(Untitled event)';
     document.getElementById('detail-color-dot').style.background = color;
+    document.getElementById('detail-complete-task-btn')?.classList.add('hidden');
 
     const calBadge = document.getElementById('detail-calendar-badge');
     if (calBadge) {
@@ -1131,6 +1215,7 @@ export class CalendarWidget {
     const gcalUrl = safeUrl(ev.htmlLink);
     if (gcalUrl) {
       gcalBtn.href = gcalUrl;
+      gcalBtn.textContent = 'Open in Google Calendar';
       gcalBtn.classList.remove('hidden');
     } else {
       gcalBtn.classList.add('hidden');

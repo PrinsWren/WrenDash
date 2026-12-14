@@ -488,6 +488,9 @@
           </button>
         </div>
 
+        <!-- Subtle non-shifting progress bar while switching/refreshing Gmail views -->
+        <div id="gmail-loading-bar" class="gmail-loading-bar" aria-hidden="true"></div>
+
         <!-- Gmail Inbox Rows + Inline Reader Split -->
         <div class="gmail-workspace" id="gmail-workspace">
           <div id="mail-content" class="gmail-list"></div>
@@ -598,6 +601,7 @@
         <div id="detail-location" class="detail-line hidden"></div>
         <div id="detail-description" class="detail-desc hidden"></div>
         <div class="detail-actions">
+          <button id="detail-complete-task-btn" type="button" class="btn btn-primary btn-sm hidden">Mark completed</button>
           <a id="detail-join-btn" class="btn btn-primary btn-sm hidden" target="_blank" rel="noopener noreferrer">Join Video Call</a>
           <a id="detail-gcal-link" class="btn btn-subtle btn-sm hidden" target="_blank" rel="noopener noreferrer">Open in Google Calendar</a>
           <button id="detail-delete-btn" class="btn btn-danger btn-sm">Delete</button>
