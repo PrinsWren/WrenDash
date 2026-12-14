@@ -166,22 +166,30 @@ export class CalendarWidget {
     });
 
     // Delegated clicks inside calendar grid
-    this.viewport?.addEventListener('click', (e) => {
+    this.viewport?.addEventListener('click', async (e) => {
       const taskToggle = e.target.closest('[data-cal-task-toggle]');
       if (taskToggle) {
         e.stopPropagation();
-        const host = taskToggle.closest('[data-cal-task-id]');
-        if (host) {
-          this.onToggleTask?.(host.dataset.calTaskId, host.dataset.completed !== 'true');
+        const host = taskToggle.closest('[data-cal-task-id], [data-event-id]');
+        if (host?.dataset.calTaskId) {
+          this.onToggleTask?.(
+            host.dataset.calTaskId,
+            host.dataset.completed !== 'true',
+            host.dataset.calTaskListId || null
+          );
+        } else if (host?.dataset.eventId) {
+          const ev = this.events.find((item) => item.id === host.dataset.eventId);
+          if (ev) {
+            const { taskId } = this._extractLinkedTaskInfo(ev);
+            const resolved =
+              this.findTaskById?.(taskId, ev) || (await this.resolveTaskById?.(taskId, ev));
+            if (resolved) {
+              this.onToggleTask?.(resolved.id, resolved.status !== 'completed', resolved._listId || null);
+            } else {
+              this._openEventDetail(ev);
+            }
+          }
         }
-        return;
-      }
-
-      const taskEl = e.target.closest('[data-cal-task-id]');
-      if (taskEl) {
-        e.stopPropagation();
-        const task = (this.getTasks?.() || []).find((t) => t.id === taskEl.dataset.calTaskId);
-        if (task) this._openTaskDetail(task);
         return;
       }
 
@@ -190,6 +198,14 @@ export class CalendarWidget {
         e.stopPropagation();
         const ev = this.events.find((item) => item.id === evEl.dataset.eventId);
         if (ev) this._openEventDetail(ev);
+        return;
+      }
+
+      const taskEl = e.target.closest('[data-cal-task-id]');
+      if (taskEl) {
+        e.stopPropagation();
+        const task = (this.getTasks?.() || []).find((t) => t.id === taskEl.dataset.calTaskId);
+        if (task) this._openTaskDetail(task);
         return;
       }
 
@@ -700,14 +716,14 @@ export class CalendarWidget {
     return false;
   }
 
-  _filteredEvents({ includeAllDayTasks = false } = {}) {
+  _filteredEvents() {
     return this.events.filter((ev) => {
       if (ev._calendarId && this.hiddenCalendars.has(ev._calendarId)) return false;
       if (ev.eventLabelId && ev._calendarId && this.hiddenLabels.has(this._labelKey(ev._calendarId, ev.eventLabelId))) {
         return false;
       }
       if (!this.showTasks && this._isTaskEvent(ev)) {
-        if (!(includeAllDayTasks && this._isAllDay(ev))) return false;
+        return false;
       }
       if (this.filterText) {
         const lbl = this._eventLabel(ev);
@@ -721,9 +737,9 @@ export class CalendarWidget {
     });
   }
 
-  _tasksByDateMap({ includeHidden = false } = {}) {
+  _tasksByDateMap() {
     const map = new Map();
-    if ((!includeHidden && !this.showTasks) || !this.getTasks) return map;
+    if (!this.showTasks || !this.getTasks) return map;
     for (const t of this.getTasks() || []) {
       if (!t.due) continue;
       if (this.filterText && !`${t.title || ''} ${t.notes || ''}`.toLowerCase().includes(this.filterText)) continue;
@@ -732,6 +748,60 @@ export class CalendarWidget {
       map.get(ymd).push(t);
     }
     return map;
+  }
+
+  _taskMatchKey(title, ymd) {
+    return `${String(title || '').trim().toLowerCase()}::${ymd || ''}`;
+  }
+
+  _collectShadowTaskSets(events) {
+    const timedIds = new Set();
+    const timedKeys = new Set();
+    const allDayIds = new Set();
+    const allDayKeys = new Set();
+
+    // Scan all loaded calendar events so a timed task is never misclassified as all-day
+    for (const ev of events) {
+      if (!this._isTaskEvent(ev)) continue;
+      const ymd = this._eventDateYmd(ev);
+      const { taskId } = this._extractLinkedTaskInfo(ev);
+      const linked = this.findTaskById?.(taskId, ev) || null;
+      const key = this._taskMatchKey(ev.summary, ymd);
+      const targetIds = this._isAllDay(ev) ? allDayIds : timedIds;
+      const targetKeys = this._isAllDay(ev) ? allDayKeys : timedKeys;
+      if (taskId) targetIds.add(taskId);
+      if (linked?.id) targetIds.add(linked.id);
+      if (ev.summary && ymd) targetKeys.add(key);
+    }
+    return { timedIds, timedKeys, allDayIds, allDayKeys };
+  }
+
+  _isTimedTask(task, ymd, shadowSets) {
+    if (!task) return false;
+    if (task.dueTime) return true;
+    if (shadowSets.timedIds.has(task.id)) return true;
+    if (task.title && ymd && shadowSets.timedKeys.has(this._taskMatchKey(task.title, ymd))) return true;
+    return false;
+  }
+
+  _taskCheckIconSvg(done) {
+    if (done) {
+      return `<svg class="cal-task-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.1l1.9 1.9 3.7-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    }
+    return `<svg class="cal-task-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5"/></svg>`;
+  }
+
+  _formatTaskTimeLabel(timeOrDate) {
+    if (timeOrDate instanceof Date) {
+      return formatTime(timeOrDate);
+    }
+    if (typeof timeOrDate === 'string' && /^\d{1,2}:\d{2}$/.test(timeOrDate.trim())) {
+      const [hh, mm] = timeOrDate.trim().split(':').map(Number);
+      const d = new Date();
+      d.setHours(hh || 0, mm || 0, 0, 0);
+      return formatTime(d);
+    }
+    return String(timeOrDate || '');
   }
 
   _updatePeriodLabel() {
@@ -774,11 +844,9 @@ export class CalendarWidget {
 
   _renderTimeGrid(days) {
     const todayYmd = toYmd(new Date());
-    const allDayEvents = this._filteredEvents({ includeAllDayTasks: true });
-    const events = this._filteredEvents({ includeAllDayTasks: false });
-    // Keep all-day tasks in the All day / Tasks bar even when the calendar-grid Tasks toggle is off
-    const allDayTasksByDate = this._tasksByDateMap({ includeHidden: true });
-    const timedTasksByDate = this._tasksByDateMap({ includeHidden: false });
+    const events = this._filteredEvents();
+    const tasksByDate = this._tasksByDateMap();
+    const shadowSets = this._collectShadowTaskSets(this.events);
     const colTemplate = `56px repeat(${days.length}, minmax(0, 1fr))`;
 
     const headerCells = days
@@ -794,14 +862,24 @@ export class CalendarWidget {
       })
       .join('');
 
-    // All-day events + All-day tasks (tasks WITHOUT a specific time)
+    // All-day events + All-day tasks ONLY (timed tasks never appear in this bar)
     const alldayCells = days
       .map((d) => {
         const ymd = toYmd(d);
-        const allDayEvs = allDayEvents.filter((ev) => this._isAllDay(ev) && this._eventDateYmd(ev) === ymd);
-        const allDayTasks = (allDayTasksByDate.get(ymd) || []).filter((t) => !t.dueTime);
+        const allDayRegularEvs = events.filter(
+          (ev) => this._isAllDay(ev) && !this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+        );
+        const allDayShadowTaskEvs = events.filter(
+          (ev) => this._isAllDay(ev) && this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+        );
+        const allDayApiTasks = (tasksByDate.get(ymd) || []).filter((t) => {
+          if (this._isTimedTask(t, ymd, shadowSets)) return false;
+          if (shadowSets.allDayIds.has(t.id)) return false;
+          if (t.title && shadowSets.allDayKeys.has(this._taskMatchKey(t.title, ymd))) return false;
+          return true;
+        });
 
-        const evPills = allDayEvs
+        const evPills = allDayRegularEvs
           .map((ev) => {
             const color = this._eventColor(ev);
             const fg = contrastTextColor(color);
@@ -815,18 +893,40 @@ export class CalendarWidget {
           })
           .join('');
 
-        const taskPills = allDayTasks
-          .map((t) => {
-            const done = t.status === 'completed';
-            return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
-              t.id
-            )}" data-completed="${done}" title="${escapeHtml(t.title)} — click to view details">
-              <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span><span>${escapeHtml(t.title)}</span>
+        const shadowTaskPills = allDayShadowTaskEvs
+          .map((ev) => {
+            const { taskId } = this._extractLinkedTaskInfo(ev);
+            const linked = this.findTaskById?.(taskId, ev) || null;
+            const done = linked?.status === 'completed';
+            const title = ev.summary || linked?.title || '(Untitled task)';
+            const taskAttrs = linked
+              ? `data-cal-task-id="${escapeHtml(linked.id)}" data-cal-task-list-id="${escapeHtml(linked._listId || '')}" data-completed="${done}"`
+              : `data-completed="${done}"`;
+            return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-event-id="${escapeHtml(
+              ev.id
+            )}" ${taskAttrs} title="${escapeHtml(title)} — click to view details">
+              <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
+              <span class="cal-task-title">${escapeHtml(title)}</span>
             </div>`;
           })
           .join('');
 
-        return `<div class="allday-cell" data-month-date="${ymd}">${evPills}${taskPills}</div>`;
+        const taskPills = allDayApiTasks
+          .map((t) => {
+            const done = t.status === 'completed';
+            const listHint = t._listTitle ? ` (${t._listTitle})` : '';
+            return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
+              t.id
+            )}" data-cal-task-list-id="${escapeHtml(t._listId || '')}" data-completed="${done}" title="${escapeHtml(
+              `${t.title}${listHint} — click to view details`
+            )}">
+              <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
+              <span class="cal-task-title">${escapeHtml(t.title)}</span>
+            </div>`;
+          })
+          .join('');
+
+        return `<div class="allday-cell" data-month-date="${ymd}">${evPills}${shadowTaskPills}${taskPills}</div>`;
       })
       .join('');
 
@@ -849,38 +949,43 @@ export class CalendarWidget {
             ).padStart(2, '0')}:00"></div>`
         ).join('');
 
-        const timed = events
-          .filter((ev) => !this._isAllDay(ev) && this._eventDateYmd(ev) === ymd)
-          .sort((a, b) => new Date(a.start.dateTime) - new Date(b.start.dateTime));
+        // Regular timed events (exclude Google Calendar task shadow events so timed tasks float on top cleanly)
+        const timedRegular = events.filter(
+          (ev) => !this._isAllDay(ev) && !this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+        );
 
-        const positioned = this._layoutOverlaps(timed);
+        const positioned = this._layoutOverlaps(timedRegular);
+        const eventHeaderTops = [];
         const blocks = positioned
-          .map(({ ev, col, totalCols }) => {
+          .map(({ ev, leftPct, widthPct, zIndex, headerRightInsetPct }) => {
             const s = new Date(ev.start.dateTime);
             const e = new Date(ev.end?.dateTime || s.getTime() + 3600000);
             const startMin = s.getHours() * 60 + s.getMinutes();
             const durMin = Math.max(25, (e - s) / 60000);
             const topPx = (startMin / 60) * HOUR_HEIGHT;
             const heightPx = Math.max(22, (durMin / 60) * HOUR_HEIGHT - 2);
-            const widthPct = 100 / totalCols;
-            const leftPct = col * widthPct;
+            eventHeaderTops.push(topPx);
             const color = this._eventColor(ev);
             const fg = contrastTextColor(color);
             const lbl = this._eventLabel(ev);
-            const tipParts = [ev.summary || '(Untitled)'];
+            const tipParts = [ev.summary || '(Untitled)', `${formatTime(s)} – ${formatTime(e)}`];
             if (lbl?.name) tipParts.push(`[${lbl.name}]`);
             if (ev._calendarName) tipParts.push(`(${ev._calendarName})`);
+            const compact = heightPx < 36;
+            const insetStyle = headerRightInsetPct > 0 ? `;padding-right:calc(${headerRightInsetPct}% + 6px)` : '';
 
             return `
               <div
-                class="cal-event-block"
+                class="cal-event-block ${compact ? 'is-compact' : ''}"
                 data-event-id="${escapeHtml(ev.id)}"
-                style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px);background:${escapeHtml(color)};color:${fg}"
+                style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px);z-index:${zIndex};background:${escapeHtml(color)};color:${fg}${insetStyle}"
                 title="${escapeHtml(tipParts.join(' '))}"
               >
-                <div class="cal-event-block-title">${escapeHtml(ev.summary || '(Untitled)')}</div>
+                <div class="cal-event-block-title">${escapeHtml(ev.summary || '(Untitled)')}${
+                  compact ? `<span class="cal-event-block-inline-time">, ${escapeHtml(formatTime(s))}</span>` : ''
+                }</div>
                 ${
-                  heightPx >= 34
+                  !compact
                     ? `<div class="cal-event-block-time">${escapeHtml(formatTime(s))} – ${escapeHtml(formatTime(e))}${
                         lbl?.name ? ` · ${escapeHtml(lbl.name)}` : ''
                       }</div>`
@@ -891,24 +996,81 @@ export class CalendarWidget {
           })
           .join('');
 
-        // Timed tasks placed directly at their scheduled time on the hourly grid (controlled by Tasks toggle)
-        const timedTasks = (timedTasksByDate.get(ymd) || []).filter((t) => Boolean(t.dueTime));
-        const taskBlocks = timedTasks
-          .map((t) => {
-            const [hh, mm] = t.dueTime.split(':').map(Number);
-            const startMin = (hh || 0) * 60 + (mm || 0);
-            const topPx = (startMin / 60) * HOUR_HEIGHT;
-            const done = t.status === 'completed';
+        // Google Calendar-style timed task pills (both Google Calendar timed task shadow events & local timed tasks)
+        const timedTaskItems = [];
+        const timedShadowEvs = events.filter(
+          (ev) => !this._isAllDay(ev) && this._isTaskEvent(ev) && this._eventDateYmd(ev) === ymd
+        );
+        for (const ev of timedShadowEvs) {
+          const s = new Date(ev.start.dateTime);
+          const startMin = s.getHours() * 60 + s.getMinutes();
+          const { taskId } = this._extractLinkedTaskInfo(ev);
+          const linked = this.findTaskById?.(taskId, ev) || null;
+          timedTaskItems.push({
+            kind: 'shadow',
+            ev,
+            linked,
+            startMin,
+            title: ev.summary || linked?.title || '(Untitled task)',
+            timeLabel: this._formatTaskTimeLabel(s),
+            done: linked?.status === 'completed',
+            listTitle: linked?._listTitle || '',
+          });
+        }
+
+        const localTimedTasks = (tasksByDate.get(ymd) || []).filter((t) => {
+          if (!t.dueTime) return false;
+          if (shadowSets.timedIds.has(t.id)) return false;
+          if (t.title && shadowSets.timedKeys.has(this._taskMatchKey(t.title, ymd))) return false;
+          return true;
+        });
+        for (const t of localTimedTasks) {
+          const [hh, mm] = t.dueTime.split(':').map(Number);
+          const startMin = (hh || 0) * 60 + (mm || 0);
+          timedTaskItems.push({
+            kind: 'task',
+            task: t,
+            startMin,
+            title: t.title || '(Untitled task)',
+            timeLabel: this._formatTaskTimeLabel(t.dueTime),
+            done: t.status === 'completed',
+            listTitle: t._listTitle || '',
+          });
+        }
+
+        timedTaskItems.sort((a, b) => a.startMin - b.startMin);
+
+        // Layout simultaneous timed tasks so they never obscure each other, while floating cleanly over long events
+        const positionedTasks = this._layoutTimedTasks(timedTaskItems, eventHeaderTops);
+        const taskBlocks = positionedTasks
+          .map(({ item, topPx, leftCss, widthCss, zIndex }) => {
+            const done = item.done;
+            const listHint = item.listTitle ? ` (${item.listTitle})` : '';
+            const tip = `${item.title}, ${item.timeLabel}${listHint} — click to view details`;
+            const dataAttrs =
+              item.kind === 'shadow'
+                ? `data-event-id="${escapeHtml(item.ev.id)}"${
+                    item.linked
+                      ? ` data-cal-task-id="${escapeHtml(item.linked.id)}" data-cal-task-list-id="${escapeHtml(
+                          item.linked._listId || ''
+                        )}"`
+                      : ''
+                  } data-completed="${done}"`
+                : `data-cal-task-id="${escapeHtml(item.task.id)}" data-cal-task-list-id="${escapeHtml(
+                    item.task._listId || ''
+                  )}" data-completed="${done}"`;
+
             return `
               <div
                 class="cal-task-block ${done ? 'completed' : ''}"
-                data-cal-task-id="${escapeHtml(t.id)}"
-                data-completed="${done}"
-                style="top:${topPx}px;height:24px"
-                title="${escapeHtml(t.title)} (${escapeHtml(t.dueTime)}) — click to view details"
+                ${dataAttrs}
+                style="top:${topPx}px;height:22px;left:${leftCss};width:${widthCss};z-index:${zIndex}"
+                title="${escapeHtml(tip)}"
               >
-                <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span>
-                <span>${escapeHtml(t.dueTime)} ${escapeHtml(t.title)}</span>
+                <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
+                <span class="cal-task-label"><span class="cal-task-title">${escapeHtml(
+                  item.title
+                )}</span><span class="cal-task-time">, ${escapeHtml(item.timeLabel)}</span></span>
               </div>
             `;
           })
@@ -951,25 +1113,192 @@ export class CalendarWidget {
     }
   }
 
-  _layoutOverlaps(sortedEvents) {
-    const placed = [];
-    const active = [];
-    for (const ev of sortedEvents) {
-      const startMs = new Date(ev.start.dateTime).getTime();
-      const endMs = new Date(ev.end?.dateTime || startMs + 3600000).getTime();
-      for (let i = active.length - 1; i >= 0; i--) {
-        if (active[i].endMs <= startMs) active.splice(i, 1);
+  _layoutOverlaps(events) {
+    if (!events.length) return [];
+
+    // Sort by start time ascending, then duration descending (longer events sit wider underneath,
+    // shorter overlapping events cascade neatly on top to the right — matching Google Calendar)
+    const items = events
+      .map((ev) => {
+        const startMs = new Date(ev.start.dateTime).getTime();
+        const rawEndMs = new Date(ev.end?.dateTime || startMs + 3600000).getTime();
+        const endMs = Math.max(rawEndMs, startMs + 15 * 60000);
+        const visEndMs = Math.max(endMs, startMs + 28 * 60000);
+        return { ev, startMs, endMs, visEndMs, durMs: endMs - startMs };
+      })
+      .sort((a, b) => a.startMs - b.startMs || b.durMs - a.durMs);
+
+    // Partition into connected overlap clusters
+    const clusters = [];
+    let current = [];
+    let clusterEnd = -Infinity;
+    for (const item of items) {
+      if (current.length && item.startMs >= clusterEnd) {
+        clusters.push(current);
+        current = [];
+        clusterEnd = -Infinity;
       }
-      const usedCols = new Set(active.map((a) => a.col));
-      let col = 0;
-      while (usedCols.has(col)) col++;
-      const entry = { ev, startMs, endMs, col, totalCols: 1 };
-      active.push(entry);
-      placed.push(entry);
-      const maxCol = Math.max(...active.map((a) => a.col)) + 1;
-      for (const a of active) a.totalCols = Math.max(a.totalCols, maxCol);
+      current.push(item);
+      clusterEnd = Math.max(clusterEnd, item.visEndMs);
     }
-    return placed;
+    if (current.length) clusters.push(current);
+
+    const SAME_BAND_MS = 35 * 60000;
+    const result = [];
+
+    for (const cluster of clusters) {
+      // Assign greedy columns within cluster
+      const colEnds = [];
+      for (const entry of cluster) {
+        let col = colEnds.findIndex((endTime) => endTime <= entry.startMs);
+        if (col === -1) {
+          col = colEnds.length;
+          colEnds.push(entry.visEndMs);
+        } else {
+          colEnds[col] = entry.visEndMs;
+        }
+        entry.col = col;
+      }
+
+      const totalCols = colEnds.length;
+
+      cluster.forEach((entry, idx) => {
+        if (totalCols === 1) {
+          result.push({
+            ev: entry.ev,
+            leftPct: 0,
+            widthPct: 98,
+            zIndex: 6,
+            headerRightInsetPct: 0,
+          });
+          return;
+        }
+
+        const overlapping = cluster.filter(
+          (other) => other !== entry && other.startMs < entry.visEndMs && other.visEndMs > entry.startMs
+        );
+        const leftOverlaps = overlapping.filter((other) => other.col < entry.col);
+        const rightOverlaps = overlapping.filter((other) => other.col > entry.col);
+
+        const sharesHeaderWithLeft = leftOverlaps.some(
+          (other) => Math.abs(entry.startMs - other.startMs) < SAME_BAND_MS
+        );
+        const rightSharesHeader = rightOverlaps.some(
+          (other) => Math.abs(other.startMs - entry.startMs) < SAME_BAND_MS
+        );
+
+        let leftPct = 0;
+        let widthPct = 98;
+
+        if (entry.col === 0) {
+          leftPct = 0;
+          if (!rightOverlaps.length) {
+            widthPct = 98;
+          } else if (rightSharesHeader) {
+            // Wide underneath, letting the cascaded right event overlap cleanly like Google Calendar
+            widthPct = totalCols === 2 ? 82 : 76;
+          } else {
+            // Overlapping event starts noticeably later below our header — stay nearly full width
+            widthPct = 96;
+          }
+        } else if (sharesHeaderWithLeft) {
+          if (totalCols === 2) {
+            leftPct = 46;
+            widthPct = 52;
+          } else {
+            const step = Math.min(28, 54 / (totalCols - 1));
+            leftPct = Math.round(entry.col * step * 10) / 10;
+            widthPct =
+              entry.col === totalCols - 1
+                ? Math.round((98 - leftPct) * 10) / 10
+                : Math.round(Math.min(98 - leftPct, Math.max(48, 98 - leftPct - (totalCols - 1 - entry.col) * 8)) * 10) / 10;
+          }
+        } else {
+          // Staggered start time (left event's header is already visible above) — small Google-style indent
+          const step = Math.min(14, 34 / Math.max(1, totalCols - 1));
+          leftPct = Math.min(36, Math.round(entry.col * step * 10) / 10);
+          widthPct = Math.round((98 - leftPct) * 10) / 10;
+        }
+
+        // Later-starting / shorter events stack cleanly on top of earlier / longer events
+        const zIndex = 6 + Math.min(10, idx);
+        let headerRightInsetPct = 0;
+        if (rightSharesHeader) {
+          const nextLeft =
+            totalCols === 2
+              ? 46
+              : Math.round((entry.col + 1) * Math.min(28, 54 / (totalCols - 1)) * 10) / 10;
+          const covered = leftPct + widthPct - nextLeft;
+          if (covered > 0 && widthPct > 0) {
+            headerRightInsetPct = Math.min(52, Math.round((covered / widthPct) * 100));
+          }
+        }
+        result.push({ ev: entry.ev, leftPct, widthPct, zIndex, headerRightInsetPct });
+      });
+    }
+
+    return result;
+  }
+
+  _layoutTimedTasks(timedTaskItems, eventHeaderTops) {
+    if (!timedTaskItems.length) return [];
+
+    // Group tasks that start within 22 minutes of each other so simultaneous tasks never cover each other
+    const groups = [];
+    let current = [];
+    let groupEndMin = -Infinity;
+    for (const item of timedTaskItems) {
+      if (current.length && item.startMin >= groupEndMin) {
+        groups.push(current);
+        current = [];
+        groupEndMin = -Infinity;
+      }
+      current.push(item);
+      groupEndMin = Math.max(groupEndMin, item.startMin + 24);
+    }
+    if (current.length) groups.push(current);
+
+    const out = [];
+    for (const group of groups) {
+      const count = group.length;
+      group.forEach((item, idx) => {
+        const topPx = (item.startMin / 60) * HOUR_HEIGHT;
+        if (count === 1) {
+          // If a regular event starts at nearly the exact same minute, cascade the task pill right
+          // so the regular event's title remains readable on the left; otherwise float cleanly full-width
+          const collidesEventHeader = eventHeaderTops.some(
+            (evTop) => topPx >= evTop - 16 && topPx <= evTop + 20
+          );
+          if (collidesEventHeader) {
+            out.push({
+              item,
+              topPx,
+              leftCss: '46%',
+              widthCss: 'calc(54% - 4px)',
+              zIndex: 18,
+            });
+          } else {
+            out.push({
+              item,
+              topPx,
+              leftCss: '3px',
+              widthCss: 'calc(100% - 7px)',
+              zIndex: 18,
+            });
+          }
+        } else {
+          const wPct = 100 / count;
+          out.push({
+            item,
+            topPx,
+            leftCss: `calc(${(idx * wPct).toFixed(2)}% + 3px)`,
+            widthCss: `calc(${wPct.toFixed(2)}% - 6px)`,
+            zIndex: 18 + idx,
+          });
+        }
+      });
+    }
+    return out;
   }
 
   _renderMonthGrid() {
@@ -979,6 +1308,7 @@ export class CalendarWidget {
     const todayYmd = toYmd(new Date());
     const events = this._filteredEvents();
     const tasksByDate = this._tasksByDateMap();
+    const shadowSets = this._collectShadowTaskSets(events);
 
     const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<div>${w}</div>`).join('');
 
@@ -989,7 +1319,12 @@ export class CalendarWidget {
       const isToday = ymd === todayYmd;
 
       const dayEvs = events.filter((ev) => this._eventDateYmd(ev) === ymd);
-      const dayTasks = tasksByDate.get(ymd) || [];
+      const dayTasks = (tasksByDate.get(ymd) || []).filter((t) => {
+        if (shadowSets.timedIds.has(t.id) || shadowSets.allDayIds.has(t.id)) return false;
+        const key = this._taskMatchKey(t.title, ymd);
+        if (t.title && (shadowSets.timedKeys.has(key) || shadowSets.allDayKeys.has(key))) return false;
+        return true;
+      });
       const combined = [
         ...dayEvs.map((ev) => ({ kind: 'event', ev })),
         ...dayTasks.map((t) => ({ kind: 'task', t })),
@@ -1001,6 +1336,24 @@ export class CalendarWidget {
         .map((item) => {
           if (item.kind === 'event') {
             const ev = item.ev;
+            if (this._isTaskEvent(ev)) {
+              const { taskId } = this._extractLinkedTaskInfo(ev);
+              const linked = this.findTaskById?.(taskId, ev) || null;
+              const done = linked?.status === 'completed';
+              const title = ev.summary || linked?.title || '(Untitled task)';
+              const timeSuffix = this._isAllDay(ev) ? '' : `, ${this._formatTaskTimeLabel(new Date(ev.start.dateTime))}`;
+              const taskAttrs = linked
+                ? `data-cal-task-id="${escapeHtml(linked.id)}" data-cal-task-list-id="${escapeHtml(linked._listId || '')}" data-completed="${done}"`
+                : `data-completed="${done}"`;
+              return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-event-id="${escapeHtml(
+                ev.id
+              )}" ${taskAttrs} title="${escapeHtml(`${title}${timeSuffix}`)} — click to view details">
+                <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
+                <span class="cal-task-label"><span class="cal-task-title">${escapeHtml(title)}</span>${
+                  timeSuffix ? `<span class="cal-task-time">${escapeHtml(timeSuffix)}</span>` : ''
+                }</span>
+              </div>`;
+            }
             const color = this._eventColor(ev);
             const fg = contrastTextColor(color);
             const lbl = this._eventLabel(ev);
@@ -1014,11 +1367,16 @@ export class CalendarWidget {
           }
           const t = item.t;
           const done = t.status === 'completed';
-          const prefix = t.dueTime ? `${t.dueTime} ` : '';
+          const timeSuffix = t.dueTime ? `, ${this._formatTaskTimeLabel(t.dueTime)}` : '';
           return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
             t.id
-          )}" data-completed="${done}" title="${escapeHtml(t.title)} — click to view details">
-            <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span><span>${escapeHtml(prefix + t.title)}</span>
+          )}" data-cal-task-list-id="${escapeHtml(t._listId || '')}" data-completed="${done}" title="${escapeHtml(
+            `${t.title}${timeSuffix}`
+          )} — click to view details">
+            <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
+            <span class="cal-task-label"><span class="cal-task-title">${escapeHtml(t.title)}</span>${
+              timeSuffix ? `<span class="cal-task-time">${escapeHtml(timeSuffix)}</span>` : ''
+            }</span>
           </div>`;
         })
         .join('');
@@ -1050,6 +1408,7 @@ export class CalendarWidget {
         return da - db;
       });
     const tasksByDate = this._tasksByDateMap();
+    const shadowSets = this._collectShadowTaskSets(events);
 
     const groups = new Map();
     for (const ev of events) {
@@ -1059,8 +1418,15 @@ export class CalendarWidget {
       groups.get(ymd).events.push(ev);
     }
     for (const [ymd, list] of tasksByDate.entries()) {
+      const deduped = list.filter((t) => {
+        if (shadowSets.timedIds.has(t.id) || shadowSets.allDayIds.has(t.id)) return false;
+        const key = this._taskMatchKey(t.title, ymd);
+        if (t.title && (shadowSets.timedKeys.has(key) || shadowSets.allDayKeys.has(key))) return false;
+        return true;
+      });
+      if (!deduped.length) continue;
       if (!groups.has(ymd)) groups.set(ymd, { events: [], tasks: [] });
-      groups.get(ymd).tasks.push(...list);
+      groups.get(ymd).tasks.push(...deduped);
     }
 
     const sortedDays = Array.from(groups.keys()).sort();
@@ -1103,10 +1469,13 @@ export class CalendarWidget {
           .map((t) => {
             const done = t.status === 'completed';
             return `
-              <div class="schedule-row" data-cal-task-id="${escapeHtml(t.id)}" data-completed="${done}">
+              <div class="schedule-row" data-cal-task-id="${escapeHtml(t.id)}" data-cal-task-list-id="${escapeHtml(
+                t._listId || ''
+              )}" data-completed="${done}">
                 <span class="schedule-dot" style="background:var(--c-tasks)"></span>
-                <span class="schedule-time">${t.dueTime ? escapeHtml(t.dueTime) : 'Task'}</span>
-                <span class="schedule-title" style="${done ? 'text-decoration:line-through;opacity:0.55' : ''}"><span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${done ? '✓' : '○'}</span> ${escapeHtml(t.title)}</span>
+                <span class="schedule-time">${t.dueTime ? escapeHtml(this._formatTaskTimeLabel(t.dueTime)) : 'Task'}</span>
+                <span class="schedule-title" style="${done ? 'text-decoration:line-through;opacity:0.55' : ''}"><span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span> ${escapeHtml(t.title)}</span>
+                ${t._listTitle ? `<span class="muted tiny">${escapeHtml(t._listTitle)}</span>` : ''}
               </div>
             `;
           })
@@ -1137,9 +1506,10 @@ export class CalendarWidget {
 
     const calBadge = document.getElementById('detail-calendar-badge');
     if (calBadge) {
-      calBadge.innerHTML = `<span class="cal-filter-dot" style="background:var(--c-tasks)"></span><span>Google Tasks${
-        done ? ' · Completed' : ''
-      }</span>`;
+      const listLabel = task._listTitle ? `Tasks · ${task._listTitle}` : 'Google Tasks';
+      calBadge.innerHTML = `<span class="cal-filter-dot" style="background:var(--c-tasks)"></span><span>${escapeHtml(
+        listLabel
+      )}${done ? ' · Completed' : ''}</span>`;
       calBadge.classList.remove('hidden');
     }
     document.getElementById('detail-label-badge')?.classList.add('hidden');

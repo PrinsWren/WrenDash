@@ -11,7 +11,7 @@ export class TasksWidget {
     this.tasks = [];
     this.taskTimes = loadJSON(TASK_TIMES_KEY, {}); // { [taskId]: "14:30" }
     this.resolvedTasksCache = new Map(); // taskId -> task | null
-    this.otherListTasksCache = new Map(); // listId -> tasks[]
+    this.allTasksByList = new Map(); // listId -> tasks[]
     this.expandedTaskIds = new Set();
     this.showCompleted = false;
     this.filterText = '';
@@ -48,7 +48,12 @@ export class TasksWidget {
 
     this.selectEl?.addEventListener('change', async () => {
       this.activeListId = this.selectEl.value;
-      await this._loadActiveListTasks();
+      if (this.allTasksByList.has(this.activeListId)) {
+        this.tasks = this.allTasksByList.get(this.activeListId) || [];
+        this.render();
+      } else {
+        await this._loadActiveListTasks();
+      }
     });
 
     this.completedCheckbox?.addEventListener('change', () => {
@@ -96,15 +101,26 @@ export class TasksWidget {
     }
   }
 
-  _hydrateTimes(list) {
+  _hydrateTimes(list, listMeta = null) {
     return list.map((t) => ({
       ...t,
       dueTime: t.dueTime || this.taskTimes[t.id] || '',
+      _listId: listMeta?.id ?? t._listId ?? this.activeListId,
+      _listTitle: listMeta?.title ?? t._listTitle ?? '',
     }));
   }
 
   getTasks() {
     return this.tasks;
+  }
+
+  getAllTasks() {
+    if (!this.allTasksByList.size) return this.tasks;
+    const all = [];
+    for (const items of this.allTasksByList.values()) {
+      if (Array.isArray(items) && items.length) all.push(...items);
+    }
+    return all;
   }
 
   _matchTaskInList(list, taskId, ev) {
@@ -131,14 +147,15 @@ export class TasksWidget {
   findTaskById(taskId, ev = null) {
     const activeMatch = this._matchTaskInList(this.tasks, taskId, ev);
     if (activeMatch) {
-      return { ...activeMatch, _listId: this.activeListId };
+      return { ...activeMatch, _listId: activeMatch._listId || this.activeListId };
+    }
+    for (const [listId, items] of this.allTasksByList.entries()) {
+      if (listId === this.activeListId) continue;
+      const m = this._matchTaskInList(items, taskId, ev);
+      if (m) return { ...m, _listId: m._listId || listId };
     }
     if (taskId && this.resolvedTasksCache.has(taskId)) {
       return this.resolvedTasksCache.get(taskId);
-    }
-    for (const [listId, items] of this.otherListTasksCache.entries()) {
-      const m = this._matchTaskInList(items, taskId, ev);
-      if (m) return { ...m, _listId: listId };
     }
     return null;
   }
@@ -149,7 +166,7 @@ export class TasksWidget {
     if (taskId && this.resolvedTasksCache.has(taskId)) return null;
     if (!googleAuth.isSignedIn() || !this.lists.length) return null;
 
-    // 1. Try direct task GET across lists (fast when taskId matches API task.id)
+    // Try direct task GET across lists (when taskId matches API task.id)
     if (taskId) {
       for (const list of this.lists) {
         try {
@@ -157,42 +174,18 @@ export class TasksWidget {
             `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks/${encodeURIComponent(taskId)}`
           );
           if (t && !t.deleted) {
-            const hydrated = { ...t, dueTime: this.taskTimes[t.id] || '', _listId: list.id };
+            const hydrated = {
+              ...t,
+              dueTime: this.taskTimes[t.id] || '',
+              _listId: list.id,
+              _listTitle: list.title || '',
+            };
             this.resolvedTasksCache.set(taskId, hydrated);
             return hydrated;
           }
         } catch {
           // Not in this list (404) or legacy ID format — continue
         }
-      }
-    }
-
-    // 2. Fallback: load other task lists once and match by id, webViewLink, or title+date
-    for (const list of this.lists) {
-      if (list.id === this.activeListId) continue;
-      let items = this.otherListTasksCache.get(list.id);
-      if (!items) {
-        try {
-          const params = new URLSearchParams({
-            showCompleted: 'true',
-            showHidden: 'true',
-            maxResults: '100',
-          });
-          const res = await googleAuth.fetchJson(
-            `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks?${params}`
-          );
-          items = this._hydrateTimes((res.items || []).filter((t) => !t.deleted));
-          this.otherListTasksCache.set(list.id, items);
-        } catch {
-          items = [];
-          this.otherListTasksCache.set(list.id, items);
-        }
-      }
-      const match = this._matchTaskInList(items, taskId, ev);
-      if (match) {
-        const hydrated = { ...match, _listId: list.id };
-        if (taskId) this.resolvedTasksCache.set(taskId, hydrated);
-        return hydrated;
       }
     }
 
@@ -209,7 +202,7 @@ export class TasksWidget {
     this.demoMode = demoMode;
     this.demoData = demoData;
     this.resolvedTasksCache.clear();
-    this.otherListTasksCache.clear();
+    this.allTasksByList.clear();
 
     if (googleAuth.isSignedIn()) {
       this.container.innerHTML = '<div class="empty-state">Loading tasks…</div>';
@@ -220,7 +213,7 @@ export class TasksWidget {
           this.activeListId = this.lists[0]?.id || null;
         }
         this._renderListSelector();
-        await this._loadActiveListTasks();
+        await this._loadAllListsTasks();
       } catch (err) {
         this.container.innerHTML = `<div class="empty-state">Tasks error: ${escapeHtml(err.message)}</div>`;
       }
@@ -233,12 +226,13 @@ export class TasksWidget {
         this.activeListId = this.lists[0]?.id || null;
       }
       this._renderListSelector();
-      await this._loadActiveListTasks();
+      await this._loadAllListsTasks();
       return;
     }
 
     this.lists = [];
     this.tasks = [];
+    this.allTasksByList.clear();
     this._renderListSelector();
     this.badge.textContent = '0';
     this.container.innerHTML = '<div class="empty-state">Sign in with Google to view and add tasks.</div>';
@@ -261,8 +255,9 @@ export class TasksWidget {
       .join('');
   }
 
-  async _loadActiveListTasks() {
-    if (!this.activeListId) {
+  async _loadAllListsTasks() {
+    this.allTasksByList.clear();
+    if (!this.lists.length) {
       this.tasks = [];
       this.render();
       this.onTasksChanged?.();
@@ -275,12 +270,56 @@ export class TasksWidget {
         showHidden: 'true',
         maxResults: '100',
       });
+      await Promise.all(
+        this.lists.map(async (list) => {
+          try {
+            const res = await googleAuth.fetchJson(
+              `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks?${params}`
+            );
+            const hydrated = this._hydrateTimes((res.items || []).filter((t) => !t.deleted), list);
+            this.allTasksByList.set(list.id, hydrated);
+          } catch {
+            this.allTasksByList.set(list.id, []);
+          }
+        })
+      );
+    } else if (this.demoMode && this.demoData) {
+      for (const list of this.lists) {
+        const hydrated = this._hydrateTimes(this.demoData.tasksByList[list.id] || [], list);
+        this.allTasksByList.set(list.id, hydrated);
+      }
+    }
+
+    this.tasks = this.allTasksByList.get(this.activeListId) || [];
+    this.render();
+    this.onTasksChanged?.();
+  }
+
+  async _loadActiveListTasks() {
+    if (!this.activeListId) {
+      this.tasks = [];
+      this.render();
+      this.onTasksChanged?.();
+      return;
+    }
+
+    const activeMeta = this.lists.find((l) => l.id === this.activeListId) || { id: this.activeListId, title: '' };
+    if (googleAuth.isSignedIn()) {
+      const params = new URLSearchParams({
+        showCompleted: 'true',
+        showHidden: 'true',
+        maxResults: '100',
+      });
       const res = await googleAuth.fetchJson(
         `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks?${params}`
       );
-      this.tasks = this._hydrateTimes((res.items || []).filter((t) => !t.deleted));
+      const hydrated = this._hydrateTimes((res.items || []).filter((t) => !t.deleted), activeMeta);
+      this.allTasksByList.set(this.activeListId, hydrated);
+      this.tasks = hydrated;
     } else if (this.demoMode && this.demoData) {
-      this.tasks = this._hydrateTimes(this.demoData.tasksByList[this.activeListId] || []);
+      const hydrated = this._hydrateTimes(this.demoData.tasksByList[this.activeListId] || [], activeMeta);
+      this.allTasksByList.set(this.activeListId, hydrated);
+      this.tasks = hydrated;
     }
     this.render();
     this.onTasksChanged?.();
@@ -311,7 +350,17 @@ export class TasksWidget {
           this.taskTimes[created.id] = dueTime;
           saveJSON(TASK_TIMES_KEY, this.taskTimes);
         }
-        this.tasks.unshift({ ...created, dueTime });
+        const activeMeta = this.lists.find((l) => l.id === this.activeListId);
+        const createdTask = {
+          ...created,
+          dueTime,
+          _listId: this.activeListId,
+          _listTitle: activeMeta?.title || '',
+        };
+        this.tasks.unshift(createdTask);
+        if (!this.allTasksByList.has(this.activeListId)) {
+          this.allTasksByList.set(this.activeListId, this.tasks);
+        }
         this.render();
         this.onTasksChanged?.();
         showToast(dueTime ? `Task scheduled for ${dueTime}` : 'Task added to Google Tasks');
@@ -327,6 +376,7 @@ export class TasksWidget {
         this.taskTimes[id] = dueTime;
         saveJSON(TASK_TIMES_KEY, this.taskTimes);
       }
+      const activeMeta = this.lists.find((l) => l.id === this.activeListId);
       const newTask = {
         id,
         title,
@@ -334,8 +384,13 @@ export class TasksWidget {
         due: dueIso,
         dueTime,
         status: 'needsAction',
+        _listId: this.activeListId,
+        _listTitle: activeMeta?.title || '',
       };
       this.tasks.unshift(newTask);
+      if (!this.allTasksByList.has(this.activeListId)) {
+        this.allTasksByList.set(this.activeListId, this.tasks);
+      }
       this.render();
       this.onTasksChanged?.();
       showToast(dueTime ? `Task scheduled for ${dueTime} (Demo)` : 'Task added (Demo Mode)');
@@ -344,26 +399,38 @@ export class TasksWidget {
     }
   }
 
+  _locateTask(taskId, listId = null) {
+    if (listId && this.allTasksByList.has(listId)) {
+      const items = this.allTasksByList.get(listId);
+      const idx = items.findIndex((t) => t.id === taskId);
+      if (idx !== -1) return { listId, items, idx, task: items[idx] };
+    }
+    const activeIdx = this.tasks.findIndex((t) => t.id === taskId);
+    if (activeIdx !== -1) {
+      return { listId: this.activeListId, items: this.tasks, idx: activeIdx, task: this.tasks[activeIdx] };
+    }
+    for (const [lid, items] of this.allTasksByList.entries()) {
+      const idx = items.findIndex((t) => t.id === taskId);
+      if (idx !== -1) return { listId: lid, items, idx, task: items[idx] };
+    }
+    return null;
+  }
+
   async toggleTask(taskId, completed, listId = null) {
-    const targetListId = listId || this.activeListId;
-    const task = this.tasks.find((t) => t.id === taskId);
-    const cachedOther =
-      !task && targetListId
-        ? (this.otherListTasksCache.get(targetListId) || []).find((t) => t.id === taskId)
-        : null;
+    const located = this._locateTask(taskId, listId);
+    const targetListId = located?.listId || listId || this.activeListId;
     const cachedResolved = this.resolvedTasksCache.get(taskId);
-    const targetTask = task || cachedOther || cachedResolved;
+    const targetTask = located?.task || cachedResolved;
     if (!targetTask && !googleAuth.isSignedIn()) return;
 
     const nextStatus = completed ? 'completed' : 'needsAction';
     const prevStatus = targetTask?.status;
-    if (task) task.status = nextStatus;
-    if (cachedOther) cachedOther.status = nextStatus;
+    if (located?.task) located.task.status = nextStatus;
     if (cachedResolved) cachedResolved.status = nextStatus;
-    if (task) {
-      this.render();
-      this.onTasksChanged?.();
-    }
+
+    const inActive = targetListId === this.activeListId;
+    if (inActive) this.render();
+    this.onTasksChanged?.();
 
     if (googleAuth.isSignedIn() && targetListId) {
       try {
@@ -379,39 +446,29 @@ export class TasksWidget {
             body: JSON.stringify(body),
           }
         );
-        if (!task) showToast(completed ? 'Task marked completed' : 'Task marked incomplete');
+        if (!inActive) showToast(completed ? 'Task marked completed' : 'Task marked incomplete');
       } catch (err) {
-        if (task) task.status = prevStatus;
-        if (cachedOther) cachedOther.status = prevStatus;
+        if (located?.task) located.task.status = prevStatus;
         if (cachedResolved) cachedResolved.status = prevStatus;
-        if (task) {
-          this.render();
-          this.onTasksChanged?.();
-        }
+        if (inActive) this.render();
+        this.onTasksChanged?.();
         showToast(`Failed to update task: ${err.message}`);
       }
     }
   }
 
   async deleteTask(taskId, listId = null) {
-    const targetListId = listId || this.activeListId;
-    const idx = this.tasks.findIndex((t) => t.id === taskId);
-    const removed = idx !== -1 ? this.tasks[idx] : null;
-    if (idx !== -1) {
-      this.tasks.splice(idx, 1);
+    const located = this._locateTask(taskId, listId);
+    const targetListId = located?.listId || listId || this.activeListId;
+    const removed = located?.task || null;
+    if (located) {
+      located.items.splice(located.idx, 1);
       delete this.taskTimes[taskId];
       saveJSON(TASK_TIMES_KEY, this.taskTimes);
-      this.render();
+      if (targetListId === this.activeListId) this.render();
       this.onTasksChanged?.();
     }
     this.resolvedTasksCache.delete(taskId);
-    if (targetListId && this.otherListTasksCache.has(targetListId)) {
-      const list = this.otherListTasksCache.get(targetListId);
-      this.otherListTasksCache.set(
-        targetListId,
-        list.filter((t) => t.id !== taskId)
-      );
-    }
 
     if (googleAuth.isSignedIn() && targetListId) {
       try {
@@ -423,9 +480,9 @@ export class TasksWidget {
         );
         showToast('Task deleted');
       } catch (err) {
-        if (removed && idx !== -1) {
-          this.tasks.splice(idx, 0, removed);
-          this.render();
+        if (removed && located) {
+          located.items.splice(located.idx, 0, removed);
+          if (targetListId === this.activeListId) this.render();
           this.onTasksChanged?.();
         }
         showToast(`Failed to delete task: ${err.message}`);

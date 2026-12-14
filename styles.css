@@ -687,35 +687,58 @@ code {
   white-space: nowrap;
 }
 
-/* Timed task block on Day/Week grid */
+/* Timed task block on Day/Week grid — Google Calendar-style floating pill */
 .cal-task-block {
   position: absolute;
   left: 3px;
   right: 3px;
   border-radius: 6px;
-  padding: 2px 6px;
+  padding: 0 7px 0 5px;
   font-size: 11px;
-  font-weight: 550;
+  line-height: 1;
   cursor: pointer;
-  z-index: 12;
-  background: rgba(138, 180, 248, 0.22);
-  border: 1px solid rgba(138, 180, 248, 0.45);
-  border-left: 3px solid var(--c-tasks);
-  color: var(--text-primary);
+  z-index: 18;
+  background: var(--c-tasks);
+  border: 1.5px solid var(--bg-surface);
+  color: #0f172a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
   display: flex;
   align-items: center;
   gap: 5px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  transition: filter 120ms ease, box-shadow 120ms ease;
 }
-.cal-task-block:hover { background: rgba(138, 180, 248, 0.34); }
-.cal-task-block.completed { opacity: 0.55; text-decoration: line-through; }
-.cal-task-block > span:last-child {
+.cal-task-block:hover {
+  filter: brightness(1.06);
+  z-index: 32 !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+.cal-task-block.completed {
+  opacity: 0.62;
+}
+.cal-task-block.completed .cal-task-title {
+  text-decoration: line-through;
+}
+.cal-task-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
+}
+.cal-task-title {
+  font-weight: 650;
+}
+.cal-task-time {
+  font-weight: 500;
+  opacity: 0.85;
+}
+.cal-task-icon {
+  width: 13px;
+  height: 13px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .cal-arrows {
@@ -841,12 +864,19 @@ code {
   white-space: nowrap;
 }
 .cal-pill.task-pill {
-  background: rgba(129, 140, 248, 0.22);
-  color: var(--text-primary);
-  border-left: 3px solid var(--c-tasks);
+  background: var(--c-tasks);
+  color: #0f172a;
+  border-radius: 5px;
+  padding: 2px 6px 2px 5px;
+  font-weight: 600;
+}
+.cal-pill.task-pill:hover {
+  filter: brightness(1.06);
 }
 .cal-pill.task-pill.completed {
-  opacity: 0.55;
+  opacity: 0.6;
+}
+.cal-pill.task-pill.completed .cal-task-title {
   text-decoration: line-through;
 }
 
@@ -912,32 +942,55 @@ code {
 
 .cal-event-block {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  border-radius: 6px;
-  padding: 3px 6px;
+  left: 2px;
+  right: 2px;
+  border-radius: 7px;
+  padding: 3px 7px;
   font-size: 11.5px;
+  line-height: 1.28;
   overflow: hidden;
   cursor: pointer;
-  z-index: 10;
-  border-left: 3px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  z-index: 6;
+  border: 1.5px solid var(--bg-surface);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
   color: #fff;
-  transition: filter 120ms ease, transform 120ms ease;
+  transition: filter 120ms ease, box-shadow 120ms ease;
 }
 .cal-event-block:hover {
-  filter: brightness(1.1);
-  z-index: 20;
+  filter: brightness(1.07);
+  z-index: 30 !important;
+  padding-right: 7px !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+.cal-event-block.is-compact {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
 }
 .cal-event-block-title {
   font-weight: 650;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+.cal-event-block.is-compact .cal-event-block-title {
+  display: block;
+  white-space: nowrap;
+}
+.cal-event-block-inline-time {
+  font-weight: 500;
+  opacity: 0.9;
 }
 .cal-event-block-time {
   font-size: 10.5px;
   opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
 }
 
 /* ---- Month Grid ---- */
@@ -1300,12 +1353,15 @@ code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 2px;
-  border-radius: 4px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
   cursor: pointer;
+  flex-shrink: 0;
+  vertical-align: middle;
 }
 .cal-task-check:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.16);
 }
 .task-due {
   font-size: 10.5px;
