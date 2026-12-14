@@ -126,7 +126,8 @@ export class SpotifyController {
   }
 
   getRedirectUri() {
-    return `${window.location.origin}${window.location.pathname}`;
+    const cleanPath = window.location.pathname.replace(/\/index\.html$/i, '/');
+    return `${window.location.origin}${cleanPath}`;
   }
 
   isConnected() {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "WrenDash Keep Companion",
-  "version": "1.7.1",
-  "description": "Local-only background Google Keep sync for WrenDash — instant local cache, archived notes, label filtering, and note creation.",
+  "version": "1.8.0",
+  "description": "Local-only background Google Keep sync for WrenDash (dash.wren.be) — instant local cache, archived notes, label filtering, and note creation.",
   "permissions": [
     "tabs",
     "scripting",
@@ -10,6 +10,7 @@
   ],
   "host_permissions": [
     "https://keep.google.com/*",
+    "https://dash.wren.be/*",
     "https://*.github.io/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
@@ -20,6 +21,7 @@
   "content_scripts": [
     {
       "matches": [
+        "https://dash.wren.be/*",
         "https://*.github.io/*",
         "http://localhost/*",
         "http://127.0.0.1/*"

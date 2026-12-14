@@ -9,10 +9,10 @@
 
 export const APP_CONFIG = {
   // Google Cloud Console -> Web application OAuth 2.0 Client ID
-  // Authorized JS origin: https://<your-username>.github.io
+  // Authorized JS origins: https://dash.wren.be (and https://prinswren.github.io)
   GOOGLE_CLIENT_ID: '283947203824-ftip6e6nm2sbaj1unfi321dsgrbd40io.apps.googleusercontent.com',
 
   // Spotify Developer Dashboard -> App Client ID (uses OAuth 2.0 PKCE, no secret)
-  // Redirect URI: https://<your-username>.github.io/<repo-name>/
+  // Redirect URI: https://dash.wren.be/
   SPOTIFY_CLIENT_ID: '',
 };

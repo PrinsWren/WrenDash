@@ -1,10 +1,15 @@
-// WrenDash Keep Companion v1.7.1 — Reliable Google Keep Sync + Archived Notes + Persistent Local Cache
+// WrenDash Keep Companion v1.8.0 — Reliable Google Keep Sync + Archived Notes + Persistent Local Cache
 // - Full notes (titles, bodies, checklists, colors, pins, labels, archived notes) come from Keep's rendered DOM.
 // - Single sync caches BOTH active (#home) and archived (#archive) notes upfront so Show More,
 //   label filtering, and the Archived toggle are 100% instant & zero-tab.
 // - Zero-tab background fetch + anchor-based sidebar & card-chip detection reliably extract labels in any language.
 
-const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
+const DASHBOARD_PATTERNS = [
+  'https://dash.wren.be/*',
+  'https://*.github.io/*',
+  'http://localhost/*',
+  'http://127.0.0.1/*',
+];
 const CACHE_STORAGE_KEY = 'wrendash_keep_cache_v2';
 
 let latestKeep = {

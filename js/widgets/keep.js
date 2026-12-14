@@ -4,7 +4,7 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const INITIAL_VISIBLE = 6;
 const SHOW_MORE_STEP = 12;
-const MIN_EXT_VERSION = '1.7.0';
+const MIN_EXT_VERSION = '1.8.0';
 const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v2';
 const KEEP_SHOW_ARCHIVED_KEY = 'daily_hub_keep_show_archived_v1';
 
