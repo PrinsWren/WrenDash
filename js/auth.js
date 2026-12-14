@@ -6,14 +6,14 @@ const ALL_SCOPES = [
   'openid',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
+  'https://www.googleapis.com/auth/calendar.readonly',
   'https://www.googleapis.com/auth/calendar.events',
-  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ].join(' ');
 
-const SESSION_KEY = 'daily_hub_google_token_v5';
+const SESSION_KEY = 'daily_hub_google_token_v6';
 
 class GoogleAuthManager {
   constructor() {

@@ -11,7 +11,22 @@ import {
 
 const CAL_VIEW_KEY = 'daily_hub_cal_view_v2';
 const CAL_HIDDEN_KEY = 'daily_hub_hidden_calendars_v1';
+const CAL_HIDDEN_LABELS_KEY = 'daily_hub_hidden_labels_v1';
 const HOUR_HEIGHT = 52;
+
+function contrastTextColor(hex) {
+  if (!hex || typeof hex !== 'string') return '#ffffff';
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6 && clean.length !== 3) return '#ffffff';
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '#ffffff';
+  // Relative luminance check
+  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+  return yiq >= 165 ? '#111827' : '#ffffff';
+}
 
 // Official Google Calendar event colorId palette
 const GOOGLE_COLOR_MAP = {
@@ -57,7 +72,9 @@ export class CalendarWidget {
 
     this.view = loadJSON(CAL_VIEW_KEY, 'week'); // 'day' | 'week' | 'month' | 'schedule'
     this.hiddenCalendars = new Set(loadJSON(CAL_HIDDEN_KEY, []));
+    this.hiddenLabels = new Set(loadJSON(CAL_HIDDEN_LABELS_KEY, []));
     this.calendars = [];
+    this.eventColorPalette = { ...GOOGLE_COLOR_MAP };
     this.anchorDate = new Date();
     this.showTasks = true;
     this.filterText = '';
@@ -72,6 +89,8 @@ export class CalendarWidget {
     this.calBtn = document.getElementById('cal-calendars-btn');
     this.calMenu = document.getElementById('cal-calendars-menu');
     this.calListEl = document.getElementById('cal-calendars-list');
+    this.calLabelsSection = document.getElementById('cal-labels-section');
+    this.calLabelsListEl = document.getElementById('cal-labels-list');
     this.calDotsEl = document.getElementById('cal-dots-preview');
 
     this._bindControls();
@@ -131,6 +150,16 @@ export class CalendarWidget {
       } else {
         this.render();
       }
+    });
+
+    this.calLabelsListEl?.addEventListener('change', (e) => {
+      const cb = e.target.closest('input[data-label-key]');
+      if (!cb) return;
+      const key = cb.dataset.labelKey;
+      if (cb.checked) this.hiddenLabels.delete(key);
+      else this.hiddenLabels.add(key);
+      saveJSON(CAL_HIDDEN_LABELS_KEY, Array.from(this.hiddenLabels));
+      this.render();
     });
 
     // Delegated clicks inside calendar grid
@@ -225,6 +254,34 @@ export class CalendarWidget {
     return this.calendars.filter((c) => !c.accessRole || c.accessRole === 'owner' || c.accessRole === 'writer');
   }
 
+  getLabelsForCalendar(calendarId) {
+    const cal =
+      this.calendars.find((c) => c.id === calendarId) ||
+      this.calendars.find((c) => c.primary) ||
+      this.calendars[0];
+    return cal?.eventLabels || [];
+  }
+
+  _labelKey(calId, labelId) {
+    return `${calId}::${labelId}`;
+  }
+
+  _allLabels() {
+    const list = [];
+    for (const cal of this.calendars) {
+      if (this.hiddenCalendars.has(cal.id)) continue;
+      for (const lbl of cal.eventLabels || []) {
+        list.push({
+          ...lbl,
+          calendarId: cal.id,
+          calendarName: cal.summary,
+          key: this._labelKey(cal.id, lbl.id),
+        });
+      }
+    }
+    return list;
+  }
+
   _renderCalendarsDropdown() {
     if (this.calDotsEl) {
       const visibleCals = this.calendars.filter((c) => !this.hiddenCalendars.has(c.id)).slice(0, 4);
@@ -251,15 +308,44 @@ export class CalendarWidget {
       }
     }
 
+    // Render custom Google Calendar event labels section
+    const allLabels = this._allLabels();
+    if (this.calLabelsSection && this.calLabelsListEl) {
+      if (!allLabels.length) {
+        this.calLabelsSection.classList.add('hidden');
+        this.calLabelsListEl.innerHTML = '';
+      } else {
+        this.calLabelsSection.classList.remove('hidden');
+        const showCalHint = this.calendars.filter((c) => (c.eventLabels || []).length > 0).length > 1;
+        this.calLabelsListEl.innerHTML = allLabels
+          .map((lbl) => {
+            const checked = !this.hiddenLabels.has(lbl.key);
+            const displayName = lbl.name || `Label ${lbl.id}`;
+            return `
+              <label class="cal-filter-row" title="${escapeHtml(`${displayName} (${lbl.calendarName})`)}">
+                <input type="checkbox" data-label-key="${escapeHtml(lbl.key)}" ${checked ? 'checked' : ''} />
+                <span class="cal-filter-dot cal-label-dot" style="background:${escapeHtml(lbl.backgroundColor || '#039be5')}"></span>
+                <span class="cal-filter-name">${escapeHtml(displayName)}</span>
+                ${showCalHint ? `<span class="cal-filter-sub">${escapeHtml(lbl.calendarName)}</span>` : ''}
+              </label>
+            `;
+          })
+          .join('');
+      }
+    }
+
     // Populate calendar picker inside Create Event modal
     const select = document.getElementById('create-calendar-select');
     if (select) {
+      const prev = select.value;
       const writable = this.getWritableCalendars();
       const list = writable.length ? writable : [{ id: 'primary', summary: 'Primary' }];
       select.innerHTML = list
         .map(
           (c) =>
-            `<option value="${escapeHtml(c.id)}" ${c.primary ? 'selected' : ''}>${escapeHtml(c.summary)}</option>`
+            `<option value="${escapeHtml(c.id)}" ${
+              prev ? (c.id === prev ? 'selected' : '') : c.primary ? 'selected' : ''
+            }>${escapeHtml(c.summary)}</option>`
         )
         .join('');
     }
@@ -313,24 +399,69 @@ export class CalendarWidget {
   }
 
   async _fetchCalendarList() {
+    // Also fetch official Google color palette for legacy colorId fallback
+    googleAuth
+      .fetchJson('https://www.googleapis.com/calendar/v3/colors')
+      .then((palette) => {
+        if (palette?.event) {
+          for (const [id, def] of Object.entries(palette.event)) {
+            if (def?.background) this.eventColorPalette[id] = def.background;
+          }
+        }
+      })
+      .catch(() => {});
+
     try {
       const res = await googleAuth.fetchJson(
         'https://www.googleapis.com/calendar/v3/users/me/calendarList?showHidden=false'
       );
-      const items = (res.items || []).map((c) => ({
+      const rawItems = (res.items || []).map((c) => ({
         id: c.id,
         summary: c.summaryOverride || c.summary || 'Calendar',
         backgroundColor: c.backgroundColor || '#039be5',
         primary: Boolean(c.primary),
         selected: c.selected !== false,
         accessRole: c.accessRole,
+        eventLabels: c.labelProperties?.eventLabels || [],
       }));
+
+      // Fetch each calendar's metadata with eventLabelVersion=1 to load custom Google Calendar labels & custom colors
+      const enriched = await Promise.all(
+        rawItems.map(async (cal) => {
+          try {
+            const meta = await googleAuth.fetchJson(
+              `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}?eventLabelVersion=1`
+            );
+            const rawLabels = meta?.labelProperties?.eventLabels || cal.eventLabels || [];
+            const eventLabels = rawLabels
+              .filter((l) => l && l.id)
+              .map((l) => ({
+                id: String(l.id),
+                name: (l.name || '').trim(),
+                backgroundColor: l.backgroundColor || cal.backgroundColor || '#039be5',
+              }));
+            return { ...cal, eventLabels };
+          } catch {
+            return cal;
+          }
+        })
+      );
+
       // Put primary first, then alphabetical
-      items.sort((a, b) => (a.primary !== b.primary ? (a.primary ? -1 : 1) : a.summary.localeCompare(b.summary)));
-      this.calendars = items;
+      enriched.sort((a, b) => (a.primary !== b.primary ? (a.primary ? -1 : 1) : a.summary.localeCompare(b.summary)));
+      this.calendars = enriched;
     } catch {
-      // Fallback if calendarList scope wasn't granted yet
-      this.calendars = [{ id: 'primary', summary: 'Primary', backgroundColor: '#039be5', primary: true, accessRole: 'owner' }];
+      // Fallback if calendar.readonly wasn't granted yet
+      this.calendars = [
+        {
+          id: 'primary',
+          summary: 'Primary',
+          backgroundColor: '#039be5',
+          primary: true,
+          accessRole: 'owner',
+          eventLabels: [],
+        },
+      ];
     }
     this._renderCalendarsDropdown();
   }
@@ -345,20 +476,27 @@ export class CalendarWidget {
     }
 
     try {
-      const params = new URLSearchParams({
+      const baseParams = {
         timeMin: start.toISOString(),
         timeMax: end.toISOString(),
         singleEvents: 'true',
         orderBy: 'startTime',
         maxResults: '250',
-      });
+      };
+      const paramsWithLabels = new URLSearchParams({ ...baseParams, eventLabelVersion: '1' });
+      const paramsLegacy = new URLSearchParams(baseParams);
 
       const batches = await Promise.all(
         activeCals.map(async (cal) => {
+          const baseUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events`;
           try {
-            const res = await googleAuth.fetchJson(
-              `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?${params}`
-            );
+            let res;
+            try {
+              res = await googleAuth.fetchJson(`${baseUrl}?${paramsWithLabels}`);
+            } catch {
+              // Graceful fallback if a subscribed/holiday calendar doesn't support eventLabelVersion=1
+              res = await googleAuth.fetchJson(`${baseUrl}?${paramsLegacy}`);
+            }
             return (res.items || [])
               .filter((ev) => ev.status !== 'cancelled')
               .map((ev) => ({
@@ -380,15 +518,17 @@ export class CalendarWidget {
     this.render();
   }
 
-  async createEvent({ title, date, allDay, startTime, endTime, location, description, colorHex, colorId, calendarId }) {
+  async createEvent({ title, date, allDay, startTime, endTime, location, description, eventLabelId, calendarId }) {
     const targetCalId = calendarId || 'primary';
     const calObj = this.calendars.find((c) => c.id === targetCalId);
     const resource = {
       summary: title,
       location: location || undefined,
       description: description || undefined,
-      colorId: colorId || undefined,
     };
+    if (eventLabelId) {
+      resource.eventLabelId = eventLabelId;
+    }
 
     if (allDay) {
       const nextDay = toYmd(addDays(new Date(`${date}T00:00:00`), 1));
@@ -404,8 +544,9 @@ export class CalendarWidget {
 
     if (googleAuth.isSignedIn()) {
       try {
+        const qs = eventLabelId ? '?eventLabelVersion=1' : '';
         const created = await googleAuth.fetchJson(
-          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalId)}/events`,
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalId)}/events${qs}`,
           {
             method: 'POST',
             body: JSON.stringify(resource),
@@ -413,6 +554,7 @@ export class CalendarWidget {
         );
         this.events.push({
           ...created,
+          eventLabelId: created.eventLabelId || eventLabelId || undefined,
           _calendarId: targetCalId,
           _calendarName: calObj?.summary || 'Primary',
           _calendarColor: calObj?.backgroundColor || '#039be5',
@@ -432,7 +574,6 @@ export class CalendarWidget {
         _calendarId: targetCalId,
         _calendarName: calObj?.summary || 'Personal',
         _calendarColor: calObj?.backgroundColor || '#039be5',
-        colorHex: colorHex || undefined,
       });
       this.render();
       showToast('Event added (Demo Mode)');
@@ -468,9 +609,23 @@ export class CalendarWidget {
     showToast('Event deleted');
   }
 
+  _eventLabel(ev) {
+    if (!ev.eventLabelId) return null;
+    const cal = this.calendars.find((c) => c.id === ev._calendarId);
+    const match = cal?.eventLabels?.find((l) => String(l.id) === String(ev.eventLabelId));
+    if (match) return match;
+    for (const c of this.calendars) {
+      const found = c.eventLabels?.find((l) => String(l.id) === String(ev.eventLabelId));
+      if (found) return found;
+    }
+    return null;
+  }
+
   _eventColor(ev) {
+    const lbl = this._eventLabel(ev);
+    if (lbl?.backgroundColor) return lbl.backgroundColor;
     if (ev.colorHex) return ev.colorHex;
-    if (ev.colorId && GOOGLE_COLOR_MAP[ev.colorId]) return GOOGLE_COLOR_MAP[ev.colorId];
+    if (ev.colorId && this.eventColorPalette[ev.colorId]) return this.eventColorPalette[ev.colorId];
     if (ev._calendarColor) return ev._calendarColor;
     const cal = this.calendars.find((c) => c.id === ev._calendarId);
     return cal?.backgroundColor || '#039be5';
@@ -489,8 +644,14 @@ export class CalendarWidget {
   _filteredEvents() {
     return this.events.filter((ev) => {
       if (ev._calendarId && this.hiddenCalendars.has(ev._calendarId)) return false;
+      if (ev.eventLabelId && ev._calendarId && this.hiddenLabels.has(this._labelKey(ev._calendarId, ev.eventLabelId))) {
+        return false;
+      }
       if (this.filterText) {
-        const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''} ${ev._calendarName || ''}`.toLowerCase();
+        const lbl = this._eventLabel(ev);
+        const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''} ${ev._calendarName || ''} ${
+          lbl?.name || ''
+        }`.toLowerCase();
         if (!hay.includes(this.filterText)) return false;
       }
       return true;
@@ -575,12 +736,17 @@ export class CalendarWidget {
         const allDayTasks = (tasksByDate.get(ymd) || []).filter((t) => !t.dueTime);
 
         const evPills = allDayEvs
-          .map(
-            (ev) =>
-              `<div class="cal-pill" data-event-id="${escapeHtml(ev.id)}" style="background:${escapeHtml(
-                this._eventColor(ev)
-              )}" title="${escapeHtml(ev._calendarName || '')}">${escapeHtml(ev.summary || '(Untitled)')}</div>`
-          )
+          .map((ev) => {
+            const color = this._eventColor(ev);
+            const fg = contrastTextColor(color);
+            const lbl = this._eventLabel(ev);
+            const tip = [ev.summary || '(Untitled)', lbl?.name ? `[${lbl.name}]` : '', ev._calendarName ? `(${ev._calendarName})` : '']
+              .filter(Boolean)
+              .join(' ');
+            return `<div class="cal-pill" data-event-id="${escapeHtml(ev.id)}" style="background:${escapeHtml(
+              color
+            )};color:${fg}" title="${escapeHtml(tip)}">${escapeHtml(ev.summary || '(Untitled)')}</div>`;
+          })
           .join('');
 
         const taskPills = allDayTasks
@@ -633,16 +799,27 @@ export class CalendarWidget {
             const widthPct = 100 / totalCols;
             const leftPct = col * widthPct;
             const color = this._eventColor(ev);
+            const fg = contrastTextColor(color);
+            const lbl = this._eventLabel(ev);
+            const tipParts = [ev.summary || '(Untitled)'];
+            if (lbl?.name) tipParts.push(`[${lbl.name}]`);
+            if (ev._calendarName) tipParts.push(`(${ev._calendarName})`);
 
             return `
               <div
                 class="cal-event-block"
                 data-event-id="${escapeHtml(ev.id)}"
-                style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px);background:${escapeHtml(color)}"
-                title="${escapeHtml(ev._calendarName ? `${ev.summary} (${ev._calendarName})` : ev.summary || '')}"
+                style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px);background:${escapeHtml(color)};color:${fg}"
+                title="${escapeHtml(tipParts.join(' '))}"
               >
                 <div class="cal-event-block-title">${escapeHtml(ev.summary || '(Untitled)')}</div>
-                ${heightPx >= 34 ? `<div class="cal-event-block-time">${escapeHtml(formatTime(s))} – ${escapeHtml(formatTime(e))}</div>` : ''}
+                ${
+                  heightPx >= 34
+                    ? `<div class="cal-event-block-time">${escapeHtml(formatTime(s))} – ${escapeHtml(formatTime(e))}${
+                        lbl?.name ? ` · ${escapeHtml(lbl.name)}` : ''
+                      }</div>`
+                    : ''
+                }
               </div>
             `;
           })
@@ -758,10 +935,16 @@ export class CalendarWidget {
         .map((item) => {
           if (item.kind === 'event') {
             const ev = item.ev;
+            const color = this._eventColor(ev);
+            const fg = contrastTextColor(color);
+            const lbl = this._eventLabel(ev);
             const prefix = this._isAllDay(ev) ? '' : `${formatTime(ev.start.dateTime)} `;
+            const tip = [ev.summary || '(Untitled)', lbl?.name ? `[${lbl.name}]` : '', ev._calendarName ? `(${ev._calendarName})` : '']
+              .filter(Boolean)
+              .join(' ');
             return `<div class="cal-pill" data-event-id="${escapeHtml(ev.id)}" style="background:${escapeHtml(
-              this._eventColor(ev)
-            )}">${escapeHtml(prefix + (ev.summary || '(Untitled)'))}</div>`;
+              color
+            )};color:${fg}" title="${escapeHtml(tip)}">${escapeHtml(prefix + (ev.summary || '(Untitled)'))}</div>`;
           }
           const t = item.t;
           const done = t.status === 'completed';
@@ -832,11 +1015,18 @@ export class CalendarWidget {
             const timeTxt = this._isAllDay(ev)
               ? 'All day'
               : `${formatTime(ev.start.dateTime)} – ${formatTime(ev.end?.dateTime || ev.start.dateTime)}`;
+            const color = this._eventColor(ev);
+            const lbl = this._eventLabel(ev);
             return `
               <div class="schedule-row" data-event-id="${escapeHtml(ev.id)}">
-                <span class="schedule-dot" style="background:${escapeHtml(this._eventColor(ev))}"></span>
+                <span class="schedule-dot" style="background:${escapeHtml(color)}"></span>
                 <span class="schedule-time">${escapeHtml(timeTxt)}</span>
                 <span class="schedule-title">${escapeHtml(ev.summary || '(Untitled)')}</span>
+                ${
+                  lbl?.name
+                    ? `<span class="schedule-label-pill"><i style="background:${escapeHtml(lbl.backgroundColor || color)}"></i>${escapeHtml(lbl.name)}</span>`
+                    : ''
+                }
                 ${ev._calendarName ? `<span class="muted tiny">${escapeHtml(ev._calendarName)}</span>` : ''}
               </div>
             `;
@@ -880,12 +1070,26 @@ export class CalendarWidget {
     const calBadge = document.getElementById('detail-calendar-badge');
     if (calBadge) {
       if (ev._calendarName) {
-        calBadge.innerHTML = `<span class="cal-filter-dot" style="background:${escapeHtml(color)}"></span><span>${escapeHtml(
+        const calColor = ev._calendarColor || color;
+        calBadge.innerHTML = `<span class="cal-filter-dot" style="background:${escapeHtml(calColor)}"></span><span>${escapeHtml(
           ev._calendarName
         )}</span>`;
         calBadge.classList.remove('hidden');
       } else {
         calBadge.classList.add('hidden');
+      }
+    }
+
+    const labelBadge = document.getElementById('detail-label-badge');
+    const lbl = this._eventLabel(ev);
+    if (labelBadge) {
+      if (lbl?.name) {
+        labelBadge.innerHTML = `<span class="cal-filter-dot cal-label-dot" style="background:${escapeHtml(
+          lbl.backgroundColor || color
+        )}"></span><span>${escapeHtml(lbl.name)}</span>`;
+        labelBadge.classList.remove('hidden');
+      } else {
+        labelBadge.classList.add('hidden');
       }
     }
 

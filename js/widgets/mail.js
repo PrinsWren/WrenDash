@@ -721,11 +721,19 @@ export class MailWidget {
                     <path d="M10 11v6M14 11v6"></path>
                   </svg>
                 </button>
-                <button type="button" class="icon-btn-xs" data-toggle-read="${escapeHtml(t.id)}" title="${t.unread ? 'Mark as read' : 'Mark as unread'}">
-                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
-                  </svg>
+                <button type="button" class="icon-btn-xs" data-toggle-read="${escapeHtml(t.id)}" title="${t.unread ? 'Mark as read' : 'Mark as unread'}" aria-label="${t.unread ? 'Mark as read' : 'Mark as unread'}">
+                  ${
+                    t.unread
+                      ? `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"></path>
+                          <path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"></path>
+                        </svg>`
+                      : `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                          <circle cx="19" cy="5" r="3" fill="currentColor" stroke="none"></circle>
+                        </svg>`
+                  }
                 </button>
                 <a class="icon-btn-xs" href="${gmailUrl}" target="_blank" rel="noopener noreferrer" title="Open in Gmail">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

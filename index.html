@@ -221,7 +221,7 @@
             <div class="cal-dropdown-wrap">
               <button id="cal-calendars-btn" class="btn btn-subtle btn-xs" aria-haspopup="true" aria-expanded="false" title="Show/hide calendars &amp; labels">
                 <span class="cal-dots-preview" id="cal-dots-preview"></span>
-                <span>Calendars</span>
+                <span>Calendars &amp; Labels</span>
                 <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
@@ -229,6 +229,10 @@
               <div id="cal-calendars-menu" class="dropdown-menu cal-menu hidden">
                 <div class="dropdown-header"><span>My Calendars</span></div>
                 <div id="cal-calendars-list" class="dropdown-list"></div>
+                <div id="cal-labels-section" class="hidden">
+                  <div class="dropdown-header cal-labels-header"><span>Labels</span></div>
+                  <div id="cal-labels-list" class="dropdown-list"></div>
+                </div>
               </div>
             </div>
 
@@ -556,17 +560,9 @@
             <input id="create-location" type="text" placeholder="Add location or video link" />
           </div>
 
-          <div>
-            <label class="field-label">Color override (optional)</label>
-            <div class="color-swatches" id="create-event-color">
-              <button type="button" class="swatch active" data-color="" data-color-id="" title="Use calendar default color" style="background:linear-gradient(135deg,#52525b 50%,#a1a1aa 50%)"></button>
-              <button type="button" class="swatch" data-color="#039be5" data-color-id="7" style="background:#039be5"></button>
-              <button type="button" class="swatch" data-color="#3f51b5" data-color-id="9" style="background:#3f51b5"></button>
-              <button type="button" class="swatch" data-color="#33b679" data-color-id="2" style="background:#33b679"></button>
-              <button type="button" class="swatch" data-color="#f6bf26" data-color-id="5" style="background:#f6bf26"></button>
-              <button type="button" class="swatch" data-color="#d50000" data-color-id="11" style="background:#d50000"></button>
-              <button type="button" class="swatch" data-color="#8e24aa" data-color-id="3" style="background:#8e24aa"></button>
-            </div>
+          <div id="create-label-wrap">
+            <label class="field-label">Label</label>
+            <div class="label-picker" id="create-label-picker"></div>
           </div>
         </div>
 
@@ -594,7 +590,10 @@
         <button id="close-detail-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
-        <div id="detail-calendar-badge" class="detail-cal-badge hidden"></div>
+        <div class="detail-badges-row">
+          <div id="detail-calendar-badge" class="detail-cal-badge hidden"></div>
+          <div id="detail-label-badge" class="detail-cal-badge hidden"></div>
+        </div>
         <div id="detail-time" class="detail-line"></div>
         <div id="detail-location" class="detail-line hidden"></div>
         <div id="detail-description" class="detail-desc hidden"></div>

@@ -22,9 +22,41 @@ export function createDemoData() {
 
   return {
     calendars: [
-      { id: 'cal-personal', summary: 'Personal', backgroundColor: '#039be5', primary: true, accessRole: 'owner' },
-      { id: 'cal-work', summary: 'Work', backgroundColor: '#3f51b5', primary: false, accessRole: 'owner' },
-      { id: 'cal-life', summary: 'Life & Health', backgroundColor: '#33b679', primary: false, accessRole: 'owner' },
+      {
+        id: 'cal-personal',
+        summary: 'Personal',
+        backgroundColor: '#039be5',
+        primary: true,
+        accessRole: 'owner',
+        eventLabels: [
+          { id: 'lbl-focus', name: 'Deep Work', backgroundColor: '#00acc1' },
+          { id: 'lbl-social', name: 'Social', backgroundColor: '#f59e0b' },
+          { id: 'lbl-errands', name: 'Errands', backgroundColor: '#8b5cf6' },
+        ],
+      },
+      {
+        id: 'cal-work',
+        summary: 'Work',
+        backgroundColor: '#3f51b5',
+        primary: false,
+        accessRole: 'owner',
+        eventLabels: [
+          { id: 'lbl-standup', name: 'Meetings', backgroundColor: '#5c6bc0' },
+          { id: 'lbl-review', name: 'Design / Arch', backgroundColor: '#9c27b0' },
+          { id: 'lbl-launch', name: 'Milestone', backgroundColor: '#ec4899' },
+        ],
+      },
+      {
+        id: 'cal-life',
+        summary: 'Life & Health',
+        backgroundColor: '#33b679',
+        primary: false,
+        accessRole: 'owner',
+        eventLabels: [
+          { id: 'lbl-fitness', name: 'Workout', backgroundColor: '#10b981' },
+          { id: 'lbl-medical', name: 'Medical', backgroundColor: '#ef4444' },
+        ],
+      },
     ],
 
     calendar: [
@@ -36,6 +68,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
+        eventLabelId: 'lbl-launch',
         description: 'Key milestone week for launching the Daily Hub dashboard.',
       },
       {
@@ -48,6 +81,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
+        eventLabelId: 'lbl-standup',
       },
       {
         id: 'demo-ev-2',
@@ -58,6 +92,7 @@ export function createDemoData() {
         _calendarId: 'cal-personal',
         _calendarName: 'Personal',
         _calendarColor: '#039be5',
+        eventLabelId: 'lbl-focus',
         description: 'Build interactive Day/Week/Month views and Keep notes window.',
       },
       {
@@ -70,6 +105,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
+        eventLabelId: 'lbl-standup',
       },
       {
         id: 'demo-ev-4',
@@ -80,6 +116,7 @@ export function createDemoData() {
         _calendarId: 'cal-life',
         _calendarName: 'Life & Health',
         _calendarColor: '#33b679',
+        eventLabelId: 'lbl-fitness',
       },
       {
         id: 'demo-ev-5',
@@ -91,6 +128,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
+        eventLabelId: 'lbl-standup',
       },
       {
         id: 'demo-ev-6',
@@ -101,6 +139,7 @@ export function createDemoData() {
         _calendarId: 'cal-personal',
         _calendarName: 'Personal',
         _calendarColor: '#039be5',
+        eventLabelId: 'lbl-social',
       },
       {
         id: 'demo-ev-7',
@@ -111,7 +150,7 @@ export function createDemoData() {
         _calendarId: 'cal-life',
         _calendarName: 'Life & Health',
         _calendarColor: '#33b679',
-        colorId: '11',
+        eventLabelId: 'lbl-medical',
       },
       {
         id: 'demo-ev-8',
@@ -122,7 +161,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
-        colorId: '3',
+        eventLabelId: 'lbl-review',
       },
       {
         id: 'demo-ev-9',
@@ -134,6 +173,7 @@ export function createDemoData() {
         _calendarId: 'cal-work',
         _calendarName: 'Work',
         _calendarColor: '#3f51b5',
+        eventLabelId: 'lbl-standup',
       },
       {
         id: 'demo-ev-prev',

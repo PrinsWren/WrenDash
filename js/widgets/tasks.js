@@ -315,31 +315,39 @@ export class TasksWidget {
       return;
     }
 
-    this.container.innerHTML = visible
-      .map((t) => {
-        const done = t.status === 'completed';
-        const due = this._formatDue(t.due, t.dueTime);
-        return `
-          <div class="task-row ${done ? 'completed' : ''}">
-            <input
-              type="checkbox"
-              class="task-check"
-              data-task-id="${escapeHtml(t.id)}"
-              ${done ? 'checked' : ''}
-              aria-label="Mark ${escapeHtml(t.title)} complete"
-            />
-            <div class="task-body">
-              <div class="task-title">${escapeHtml(t.title || '(Untitled task)')}</div>
-              ${t.notes ? `<div class="task-notes">${escapeHtml(t.notes)}</div>` : ''}
-            </div>
-            ${
-              due
-                ? `<span class="task-due ${due.overdue && !done ? 'overdue' : ''}">${escapeHtml(due.label)}</span>`
-                : ''
-            }
+    // Keep all uncompleted tasks first and place completed tasks below the last uncompleted task
+    const openTasks = visible.filter((t) => t.status !== 'completed');
+    const doneTasks = visible.filter((t) => t.status === 'completed');
+
+    const renderRow = (t) => {
+      const done = t.status === 'completed';
+      const due = this._formatDue(t.due, t.dueTime);
+      return `
+        <div class="task-row ${done ? 'completed' : ''}">
+          <input
+            type="checkbox"
+            class="task-check"
+            data-task-id="${escapeHtml(t.id)}"
+            ${done ? 'checked' : ''}
+            aria-label="Mark ${escapeHtml(t.title)} complete"
+          />
+          <div class="task-body">
+            <div class="task-title">${escapeHtml(t.title || '(Untitled task)')}</div>
+            ${t.notes ? `<div class="task-notes">${escapeHtml(t.notes)}</div>` : ''}
           </div>
-        `;
-      })
-      .join('');
+          ${
+            due
+              ? `<span class="task-due ${due.overdue && !done ? 'overdue' : ''}">${escapeHtml(due.label)}</span>`
+              : ''
+          }
+        </div>
+      `;
+    };
+
+    const completedSection = doneTasks.length
+      ? `<div class="tasks-completed-divider">Completed (${doneTasks.length})</div>${doneTasks.map(renderRow).join('')}`
+      : '';
+
+    this.container.innerHTML = `${openTasks.map(renderRow).join('')}${completedSection}`;
   }
 }

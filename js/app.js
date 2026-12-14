@@ -30,7 +30,7 @@ class DailyWorkspaceApp {
     this.collapsed = loadJSON(COLLAPSED_KEY, { mail: false, tasks: false, keep: false, sidebarHidden: false });
     this.demoData = createDemoData();
     this.createType = 'event';
-    this.selectedEventColor = { hex: '', id: '' };
+    this.selectedEventLabelId = '';
 
     this.tasksWidget = new TasksWidget({
       onTasksChanged: () => this.calendarWidget?.render(),
@@ -325,6 +325,53 @@ class DailyWorkspaceApp {
     }
   }
 
+  _renderCreateLabelPicker(calendarId) {
+    const picker = document.getElementById('create-label-picker');
+    if (!picker) return;
+    const labels = this.calendarWidget.getLabelsForCalendar(calendarId);
+    const cal = this.calendarWidget.calendars.find((c) => c.id === calendarId);
+    const defaultDotColor = cal?.backgroundColor || '#039be5';
+
+    // Reset selection if current label doesn't belong to this calendar
+    if (this.selectedEventLabelId && !labels.some((l) => String(l.id) === String(this.selectedEventLabelId))) {
+      this.selectedEventLabelId = '';
+    }
+
+    const esc = (s) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const defaultBtn = `
+      <button type="button" class="label-chip ${!this.selectedEventLabelId ? 'active' : ''}" data-label-id="">
+        <span class="label-chip-dot" style="background:${esc(defaultDotColor)}"></span>
+        <span>Calendar default</span>
+      </button>
+    `;
+
+    if (!labels.length) {
+      picker.innerHTML = `${defaultBtn}<span class="muted tiny label-empty-hint">No labels set on this calendar yet</span>`;
+      return;
+    }
+
+    const labelBtns = labels
+      .map((lbl) => {
+        const active = String(lbl.id) === String(this.selectedEventLabelId);
+        const name = lbl.name || `Label ${lbl.id}`;
+        return `
+          <button type="button" class="label-chip ${active ? 'active' : ''}" data-label-id="${esc(lbl.id)}">
+            <span class="label-chip-dot" style="background:${esc(lbl.backgroundColor || defaultDotColor)}"></span>
+            <span>${esc(name)}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    picker.innerHTML = `${defaultBtn}${labelBtns}`;
+  }
+
   _initCreateModal() {
     const modal = document.getElementById('create-modal');
     const tabs = document.getElementById('create-type-tabs');
@@ -334,7 +381,8 @@ class DailyWorkspaceApp {
     const startLabel = document.getElementById('create-start-label');
     const endWrap = document.getElementById('create-end-wrap');
     const submitBtn = document.getElementById('submit-create-btn');
-    const colorPicker = document.getElementById('create-event-color');
+    const calSelect = document.getElementById('create-calendar-select');
+    const labelPicker = document.getElementById('create-label-picker');
 
     const close = () => modal?.classList.add('hidden');
     document.getElementById('close-create-modal')?.addEventListener('click', close);
@@ -366,11 +414,16 @@ class DailyWorkspaceApp {
       timeRow?.classList.toggle('hidden', alldayCb.checked);
     });
 
-    colorPicker?.addEventListener('click', (e) => {
-      const sw = e.target.closest('button[data-color]');
-      if (!sw) return;
-      this.selectedEventColor = { hex: sw.dataset.color || '', id: sw.dataset.colorId || '' };
-      colorPicker.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s === sw));
+    calSelect?.addEventListener('change', () => {
+      this.selectedEventLabelId = '';
+      this._renderCreateLabelPicker(calSelect.value);
+    });
+
+    labelPicker?.addEventListener('click', (e) => {
+      const chip = e.target.closest('button[data-label-id]');
+      if (!chip) return;
+      this.selectedEventLabelId = chip.dataset.labelId || '';
+      labelPicker.querySelectorAll('.label-chip').forEach((c) => c.classList.toggle('active', c === chip));
     });
 
     document.getElementById('create-item-form')?.addEventListener('submit', async (e) => {
@@ -389,9 +442,8 @@ class DailyWorkspaceApp {
           endTime: document.getElementById('create-end-time').value,
           location: document.getElementById('create-location').value.trim(),
           description: notes,
-          calendarId: document.getElementById('create-calendar-select')?.value || 'primary',
-          colorHex: this.selectedEventColor.hex || undefined,
-          colorId: this.selectedEventColor.id || undefined,
+          calendarId: calSelect?.value || 'primary',
+          eventLabelId: this.selectedEventLabelId || undefined,
         });
       } else {
         const dueTime = alldayCb.checked ? '' : document.getElementById('create-start-time').value || '';
@@ -416,10 +468,10 @@ class DailyWorkspaceApp {
     document.getElementById('create-location').value = '';
     document.getElementById('create-notes').value = '';
 
-    // Reset color override to default calendar color
-    this.selectedEventColor = { hex: '', id: '' };
-    const colorPicker = document.getElementById('create-event-color');
-    colorPicker?.querySelectorAll('.swatch').forEach((s, idx) => s.classList.toggle('active', idx === 0));
+    // Populate pre-existing Google Calendar labels for the currently selected calendar
+    this.selectedEventLabelId = '';
+    const calSelect = document.getElementById('create-calendar-select');
+    this._renderCreateLabelPicker(calSelect?.value || 'primary');
 
     this._syncCreateTypeUi?.();
 

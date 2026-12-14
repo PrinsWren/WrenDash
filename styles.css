@@ -1927,6 +1927,103 @@ code {
 }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 
+.detail-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Google Calendar Custom Labels */
+.cal-labels-header {
+  border-top: 1px solid var(--border);
+}
+
+.cal-label-dot {
+  border-radius: 50%;
+}
+
+.cal-filter-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.schedule-label-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.schedule-label-pill i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.label-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.label-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.label-chip.active {
+  border-color: var(--accent);
+  background: rgba(138, 180, 248, 0.14);
+  color: var(--text-primary);
+}
+
+.label-chip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.label-empty-hint {
+  margin-left: 2px;
+}
+
+/* Completed Tasks Divider */
+.tasks-completed-divider {
+  margin-top: 8px;
+  padding: 6px 2px 2px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
 /* Toasts */
 .toast-container {
   position: fixed;
