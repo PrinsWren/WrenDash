@@ -414,8 +414,10 @@
     return `${(n.title || '').toLowerCase()}::${bodySig.toLowerCase()}`;
   }
 
-  function scrapeVisibleKeepNotes(activeLabelFilter = '') {
-    const sidebarLabels = scrapeSidebarLabels();
+  function scrapeVisibleKeepNotes(activeLabelFilter = '', extraKnownLabels = []) {
+    const sidebarLabels = Array.from(new Set([...scrapeSidebarLabels(), ...(extraKnownLabels || [])])).sort((a, b) =>
+      a.localeCompare(b)
+    );
     const knownLabelSetLower = new Set(sidebarLabels.map((l) => l.toLowerCase()));
     const cards = findNoteCards();
     const notes = [];
@@ -446,9 +448,11 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 12, activeLabelFilter = '' } = {}) {
-    // Also ensure Keep's sidebar labels are discovered (try reading before & after scroll)
-    const sidebarLabels = scrapeSidebarLabels();
+  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 12, activeLabelFilter = '', knownLabels = [] } = {}) {
+    // Merge sidebar + bootstrap + caller-supplied preloadUserInfo labels so card chip matching works in any language
+    const sidebarLabels = Array.from(new Set([...scrapeSidebarLabels(), ...(knownLabels || [])])).sort((a, b) =>
+      a.localeCompare(b)
+    );
     const knownLabelSetLower = new Set(sidebarLabels.map((l) => l.toLowerCase()));
     const allLabels = new Set(sidebarLabels);
     const notesByKey = new Map();
@@ -710,12 +714,13 @@
       const opts = msg.payload || {};
       if (opts.scroll) {
         scrapeKeepNotesWithScroll({
-          maxScrollSteps: opts.maxScrollSteps || 8,
+          maxScrollSteps: opts.maxScrollSteps || 12,
           activeLabelFilter: opts.activeLabelFilter || '',
+          knownLabels: opts.knownLabels || [],
         }).then((res) => sendResponse(res));
         return true;
       }
-      sendResponse(scrapeVisibleKeepNotes(opts.activeLabelFilter || ''));
+      sendResponse(scrapeVisibleKeepNotes(opts.activeLabelFilter || '', opts.knownLabels || []));
       return;
     }
 

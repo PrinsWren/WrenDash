@@ -4,8 +4,8 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const INITIAL_VISIBLE = 6;
 const SHOW_MORE_STEP = 12;
-const MIN_EXT_VERSION = '1.5.0';
-const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v1';
+const MIN_EXT_VERSION = '1.5.1';
+const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v2';
 
 function compareSemver(a, b) {
   const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
@@ -192,7 +192,12 @@ export class KeepWidget {
         this.render();
       } else if (action === 'load-more-remote') {
         this.visibleLimit += SHOW_MORE_STEP;
-        this._triggerSync({ toastMsg: 'Loading more notes from Google Keep…', deep: true });
+        this._triggerSync({
+          toastMsg: 'Loading more notes from Google Keep…',
+          deep: true,
+          label: this.activeLabel || '',
+          allowTabFallback: true,
+        });
       }
     };
 

@@ -1,43 +1,17 @@
-// Daily Hub Companion Extension v1.5.0 — Fast Zero-Tab Google Keep Sync + Local Cache
-// Sync order (fastest & least intrusive first):
-//   1. Instant cached response from chrome.storage.local (0ms on dashboard open)
-//   2. Direct background fetch of keep.google.com HTML -> parses preloadUserInfo (labels) & loadChunk (notes) — ZERO tabs opened!
-//   3. If user already has keep.google.com open, scrape that existing tab silently — ZERO new tabs!
-//   4. Silent background tab fallback ONLY when explicitly requested and Tiers 2 & 3 yielded 0 notes.
+// Daily Hub Companion Extension v1.5.1 — Reliable Google Keep Sync + Persistent Local Cache
+// - Full notes (titles, bodies, checklists, colors, pins, labels) come from Keep's rendered DOM
+//   (existing Keep tab first with zero new tabs, or silent auto-closing background tab only on manual/first sync).
+// - Zero-tab background fetch of keep.google.com extracts ALL user labels from preloadUserInfo cleanly in any language.
+// - Persistent chrome.storage.local cache makes dashboard loads, label filtering, and Show More instant (0ms)
+//   with zero tabs popping open on auto-refresh or label switching.
 
 const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
-const CACHE_STORAGE_KEY = 'wrendash_keep_cache_v1';
-
-const KEEP_COLOR_MAP = {
-  DEFAULT: 'default',
-  RED: 'rose',
-  ORANGE: 'amber',
-  YELLOW: 'amber',
-  GREEN: 'teal',
-  TEAL: 'teal',
-  BLUE: 'blue',
-  CERULEAN: 'blue',
-  PURPLE: 'purple',
-  PINK: 'rose',
-  BROWN: 'amber',
-  GRAY: 'default',
-  CORAL: 'rose',
-  PEACH: 'amber',
-  SAND: 'amber',
-  MINT: 'teal',
-  SAGE: 'teal',
-  FOG: 'blue',
-  STORM: 'blue',
-  DUSK: 'purple',
-  BLOSSOM: 'rose',
-  CLAY: 'amber',
-  CHALK: 'default',
-};
+const CACHE_STORAGE_KEY = 'wrendash_keep_cache_v2';
 
 let latestKeep = {
   notes: [],
   labels: [],
-  hasMore: false,
+  hasMore: true,
   reachedEnd: false,
   sourceMode: 'cache',
   error: null,
@@ -123,7 +97,6 @@ function buildKeepUrl({ email = '', hash = '' } = {}) {
   return hash ? `${base}${hash}` : base;
 }
 
-// Safely decode a single- or double-quoted JS string literal as emitted by Google Keep's SSR scripts
 function decodeJsStringLiteral(raw) {
   let out = '';
   for (let i = 0; i < raw.length; i++) {
@@ -148,54 +121,23 @@ function decodeJsStringLiteral(raw) {
         continue;
       }
     }
-    const simple = {
-      "'": "'",
-      '"': '"',
-      '\\': '\\',
-      '/': '/',
-      b: '\b',
-      f: '\f',
-      n: '\n',
-      r: '\r',
-      t: '\t',
-      v: '\v',
-      '0': '\0',
-    };
+    const simple = { "'": "'", '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
     out += next in simple ? simple[next] : next;
   }
   return out;
 }
 
-function extractJsonCalls(html, fnName) {
-  const results = [];
-  const patterns = [
-    new RegExp(`${fnName}\\(\\s*JSON\\.parse\\(\\s*'((?:[^'\\\\]|\\\\.)*)'\\s*\\)`, 'g'),
-    new RegExp(`${fnName}\\(\\s*JSON\\.parse\\(\\s*"((?:[^"\\\\]|\\\\.)*)"\\s*\\)`, 'g'),
-  ];
-  for (const regex of patterns) {
-    let match;
-    while ((match = regex.exec(html)) !== null) {
-      try {
-        const decoded = decodeJsStringLiteral(match[1]);
-        results.push(JSON.parse(decoded));
-      } catch {
-        // Skip malformed chunk
-      }
-    }
-  }
-  return results;
-}
-
-function parseKeepPreloadHtml(html) {
-  // 1. Extract all user labels from preloadUserInfo(...)
-  const labelNameById = new Map();
+function extractLabelsFromHtml(html) {
   const labelNames = new Set();
+  const patterns = [
+    /preloadUserInfo\(\s*JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
+    /preloadUserInfo\(\s*JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
+  ];
 
-  const userInfoPayloads = extractJsonCalls(html, 'preloadUserInfo');
-  const collectLabelsDeep = (obj) => {
+  const collectDeep = (obj) => {
     if (!obj || typeof obj !== 'object') return;
     if (Array.isArray(obj)) {
-      for (const item of obj) collectLabelsDeep(item);
+      for (const item of obj) collectDeep(item);
       return;
     }
     if (Array.isArray(obj.labels)) {
@@ -203,140 +145,44 @@ function parseKeepPreloadHtml(html) {
         if (!lbl || typeof lbl !== 'object') continue;
         if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
         const name = (lbl.name || '').trim();
-        const id = lbl.mainId || lbl.id || '';
-        if (name) {
-          labelNames.add(name);
-          if (id) labelNameById.set(String(id), name);
-        }
+        if (name) labelNames.add(name);
       }
     }
     for (const val of Object.values(obj)) {
-      if (val && typeof val === 'object') collectLabelsDeep(val);
+      if (val && typeof val === 'object') collectDeep(val);
     }
   };
-  for (const payload of userInfoPayloads) collectLabelsDeep(payload);
 
-  // 2. Extract note/list nodes from loadChunk(...)
-  const chunks = [];
-  for (const payload of extractJsonCalls(html, 'loadChunk')) {
-    if (Array.isArray(payload)) {
-      chunks.push(...payload);
-    } else if (payload && Array.isArray(payload.nodes)) {
-      chunks.push(...payload.nodes);
+  for (const regex of patterns) {
+    let match;
+    while ((match = regex.exec(html)) !== null) {
+      try {
+        collectDeep(JSON.parse(decodeJsStringLiteral(match[1])));
+      } catch {
+        // Ignore malformed payload
+      }
     }
   }
-
-  const childrenByParent = new Map();
-  for (const node of chunks) {
-    if (!node || typeof node !== 'object' || !node.id) continue;
-    if (node.parentId && node.parentId !== 'root') {
-      if (!childrenByParent.has(node.parentId)) childrenByParent.set(node.parentId, []);
-      childrenByParent.get(node.parentId).push(node);
-    }
-  }
-
-  const notes = [];
-  for (const node of chunks) {
-    if (!node || typeof node !== 'object') continue;
-    const isTopLevel = node.parentId === 'root' || node.type === 'NOTE' || node.type === 'LIST';
-    if (!isTopLevel || node.type === 'LIST_ITEM') continue;
-    if (node.isArchived) continue;
-    if (node.timestamps?.trashed && node.timestamps.trashed !== '1970-01-01T00:00:00.000Z') continue;
-    if (node.timestamps?.deleted && node.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
-
-    const children = (childrenByParent.get(node.id) || [])
-      .filter((c) => !c.timestamps?.deleted || c.timestamps.deleted === '1970-01-01T00:00:00.000Z')
-      .sort((a, b) => Number(b.sortValue || 0) - Number(a.sortValue || 0));
-
-    const isChecklist = node.type === 'LIST';
-    let bodyText = '';
-    let checklist = null;
-
-    if (isChecklist) {
-      checklist = children
-        .filter((c) => c.text && c.text.trim())
-        .map((c) => ({
-          text: c.text.trim(),
-          checked: Boolean(c.isChecked),
-          nested: Boolean(c.superListItemId),
-        }));
-    } else {
-      bodyText = children.map((c) => c.text || '').filter(Boolean).join('\n').trim();
-      if (!bodyText && node.text) bodyText = String(node.text).trim();
-    }
-
-    const title = (node.title || '').trim();
-    if (!title && !bodyText && !(checklist && checklist.length)) continue;
-
-    const noteLabels = [];
-    for (const ref of node.labelIds || []) {
-      const lid = typeof ref === 'string' ? ref : ref?.labelId || ref?.id;
-      if (!lid) continue;
-      const resolved = labelNameById.get(String(lid));
-      if (resolved && !noteLabels.includes(resolved)) noteLabels.push(resolved);
-    }
-
-    const keepId = node.serverId || node.id;
-    notes.push({
-      id: keepId,
-      keepId,
-      title,
-      body: bodyText,
-      checklist: checklist && checklist.length ? checklist : null,
-      pinned: Boolean(node.isPinned),
-      tint: KEEP_COLOR_MAP[String(node.color || 'DEFAULT').toUpperCase()] || 'default',
-      labels: noteLabels,
-      sortValue: Number(node.sortValue || 0),
-    });
-  }
-
-  notes.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : b.sortValue - a.sortValue));
-
-  return {
-    notes,
-    labels: Array.from(labelNames).sort((a, b) => a.localeCompare(b)),
-  };
+  return Array.from(labelNames).sort((a, b) => a.localeCompare(b));
 }
 
-// Tier 1: Direct background HTML fetch (ZERO browser tabs opened!)
-async function syncViaDirectFetch({ email = '' } = {}) {
+// Fast zero-tab fetch solely to grab the authoritative Google Keep label list from preloadUserInfo
+async function fetchKeepLabelsOnly({ email = '' } = {}) {
   const candidates = email
     ? [buildKeepUrl({ email }), 'https://keep.google.com/u/0/']
     : ['https://keep.google.com/u/0/'];
-
   for (const url of candidates) {
     try {
-      const resp = await fetch(url, {
-        credentials: 'include',
-        redirect: 'follow',
-      });
-      if (!resp.ok) continue;
-      if ((resp.url || '').includes('accounts.google.com')) {
-        return {
-          signedOut: true,
-          notes: [],
-          labels: [],
-          error: 'Not signed in to Google Keep in this browser. Sign in to keep.google.com once, then retry.',
-        };
-      }
+      const resp = await fetch(url, { credentials: 'include', redirect: 'follow' });
+      if (!resp.ok || (resp.url || '').includes('accounts.google.com')) continue;
       const html = await resp.text();
-      const parsed = parseKeepPreloadHtml(html);
-      if (parsed.notes.length > 0 || parsed.labels.length > 0) {
-        return {
-          signedOut: false,
-          notes: parsed.notes,
-          labels: parsed.labels,
-          // Keep's SSR HTML returns the user's active notes directly
-          hasMore: false,
-          reachedEnd: true,
-          error: null,
-        };
-      }
+      const labels = extractLabelsFromHtml(html);
+      if (labels.length) return labels;
     } catch {
-      // Try next candidate
+      // Ignore
     }
   }
-  return { signedOut: false, notes: [], labels: [], hasMore: false, reachedEnd: false, error: null };
+  return [];
 }
 
 async function ensureScraperAndMessage(tabId, type, payload = {}) {
@@ -389,14 +235,15 @@ function waitForTabComplete(tabId, timeoutMs = 12000) {
   });
 }
 
-async function waitForKeepNotesReady(tabId, activeLabelFilter = '') {
-  for (let attempt = 0; attempt < 20; attempt++) {
+async function waitForKeepNotesReady(tabId, activeLabelFilter = '', knownLabels = []) {
+  for (let attempt = 0; attempt < 22; attempt++) {
     const res = await ensureScraperAndMessage(tabId, 'SCRAPE_KEEP_DOM', {
       scroll: false,
       activeLabelFilter,
+      knownLabels,
     });
     if ((res?.notes?.length || 0) > 0) {
-      await sleep(350);
+      await sleep(450);
       return true;
     }
     await sleep(350);
@@ -404,8 +251,7 @@ async function waitForKeepNotesReady(tabId, activeLabelFilter = '') {
   return false;
 }
 
-// Tier 3 (last resort only): Silent auto-closing background tab
-async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false } = {}) {
+async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false, knownLabels = [] } = {}) {
   const hash = label ? `#label/${encodeURIComponent(label)}` : '#home';
   const keepUrl = buildKeepUrl({ email, hash });
   let tempTab = null;
@@ -423,12 +269,13 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
       };
     }
 
-    await waitForKeepNotesReady(tempTab.id, label);
+    await waitForKeepNotesReady(tempTab.id, label, knownLabels);
 
     const res = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
       scroll: true,
-      maxScrollSteps: deep ? 30 : 12,
+      maxScrollSteps: deep ? 36 : 12,
       activeLabelFilter: label,
+      knownLabels,
     });
 
     const notes = res?.notes || [];
@@ -454,62 +301,26 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
 }
 
 async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallback = true } = {}) {
-  // Tier 1 (preferred — ZERO tabs!): Direct background HTML fetch with preloadUserInfo + loadChunk
-  if (!label) {
-    const fetchRes = await syncViaDirectFetch({ email });
-    if (fetchRes.signedOut) {
-      latestKeep = {
-        notes: [],
-        labels: [],
-        hasMore: false,
-        reachedEnd: true,
-        activeLabel: '',
-        sourceMode: 'direct-fetch',
-        error: fetchRes.error,
-        updatedAt: Date.now(),
-      };
-      await broadcastToDashboards('KEEP_DATA', latestKeep);
-      return latestKeep;
-    }
-    if (fetchRes.notes.length > 0) {
-      const mergedLabels = Array.from(
-        new Set([...(latestKeep.labels || []), ...(fetchRes.labels || [])])
-      ).sort((a, b) => a.localeCompare(b));
-      latestKeep = {
-        notes: fetchRes.notes,
-        labels: mergedLabels,
-        hasMore: false,
-        reachedEnd: true,
-        activeLabel: '',
-        sourceMode: 'direct-fetch',
-        error: null,
-        updatedAt: Date.now(),
-      };
-      await saveCacheToStorage(latestKeep);
-      await broadcastToDashboards('KEEP_DATA', latestKeep);
-      return latestKeep;
-    }
-    // Even if notes weren't in SSR HTML, keep any labels discovered from preloadUserInfo
-    if (fetchRes.labels.length > 0) {
-      latestKeep.labels = Array.from(
-        new Set([...(latestKeep.labels || []), ...fetchRes.labels])
-      ).sort((a, b) => a.localeCompare(b));
-    }
-  }
+  // Grab authoritative labels via zero-tab fetch so card label matching works in any language
+  const preloadedLabels = await fetchKeepLabelsOnly({ email });
+  const knownLabels = Array.from(
+    new Set([...(latestKeep.labels || []), ...preloadedLabels])
+  ).sort((a, b) => a.localeCompare(b));
 
-  // Tier 2 (ZERO new tabs!): Scrape an already-open keep.google.com tab if present
-  if (!label && !deep) {
+  // Tier 1 (ZERO new tabs): Scrape an already-open keep.google.com tab if present
+  if (!label) {
     try {
       const keepTabs = await chrome.tabs.query({ url: 'https://keep.google.com/*' });
       if (keepTabs.length > 0 && keepTabs[0].id) {
         const tabResult = await ensureScraperAndMessage(keepTabs[0].id, 'SCRAPE_KEEP_DOM', {
           scroll: true,
-          maxScrollSteps: 12,
+          maxScrollSteps: deep ? 36 : 12,
           activeLabelFilter: '',
+          knownLabels,
         });
         if (tabResult?.notes?.length) {
           const mergedLabels = Array.from(
-            new Set([...(latestKeep.labels || []), ...(tabResult.labels || [])])
+            new Set([...knownLabels, ...(tabResult.labels || [])])
           ).sort((a, b) => a.localeCompare(b));
           latestKeep = {
             notes: tabResult.notes,
@@ -531,19 +342,21 @@ async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallb
     }
   }
 
-  // If this was a silent auto-refresh (e.g. 5-minute interval) and we already have cached notes,
-  // NEVER pop open a tab in the background — just keep the cached notes quietly.
-  if (!allowTabFallback) {
-    if (latestKeep.notes.length) {
-      await broadcastToDashboards('KEEP_DATA', latestKeep);
+  // On background auto-refresh when we already have cached notes, don't pop open a tab —
+  // just publish any updated labels + cached notes quietly.
+  if (!allowTabFallback && latestKeep.notes.length) {
+    if (knownLabels.length > (latestKeep.labels || []).length) {
+      latestKeep = { ...latestKeep, labels: knownLabels };
+      await saveCacheToStorage(latestKeep);
     }
+    await broadcastToDashboards('KEEP_DATA', latestKeep);
     return latestKeep;
   }
 
-  // Tier 3 (last resort only): Silent auto-closing background tab
-  const silentRes = await syncViaSilentBackgroundTab({ email, label, deep });
+  // Tier 2: Full DOM scrape in silent auto-closing background tab
+  const silentRes = await syncViaSilentBackgroundTab({ email, label, deep, knownLabels });
   const mergedLabels = Array.from(
-    new Set([...(latestKeep.labels || []), ...(silentRes.labels || [])])
+    new Set([...knownLabels, ...(silentRes.labels || [])])
   ).sort((a, b) => a.localeCompare(b));
 
   latestKeep = {
@@ -616,7 +429,7 @@ async function createNoteInKeep({ title = '', body = '', checklist = false, labe
       };
     }
 
-    await waitForKeepNotesReady(tempTab.id, label);
+    await waitForKeepNotesReady(tempTab.id, label, latestKeep.labels || []);
     const created = await ensureScraperAndMessage(tempTab.id, 'CREATE_KEEP_NOTE_DOM', {
       title,
       body,
@@ -631,6 +444,7 @@ async function createNoteInKeep({ title = '', body = '', checklist = false, labe
       scroll: true,
       maxScrollSteps: 12,
       activeLabelFilter: label,
+      knownLabels: latestKeep.labels || [],
     });
     if (scraped?.notes?.length) {
       const mergedLabels = Array.from(
