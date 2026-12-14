@@ -1,10 +1,11 @@
 import { googleAuth } from '../auth.js';
 import { extensionBridge } from '../bridge.js';
-import { escapeHtml, showToast } from '../utils.js';
+import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const INITIAL_VISIBLE = 6;
 const SHOW_MORE_STEP = 12;
-const MIN_EXT_VERSION = '1.4.0';
+const MIN_EXT_VERSION = '1.5.0';
+const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v1';
 
 function compareSemver(a, b) {
   const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
@@ -19,12 +20,13 @@ export class KeepWidget {
   constructor({ openSettings, openKeepSetup }) {
     this.openKeepSetup = openKeepSetup || openSettings;
 
-    this.extNotes = [];
-    this.extLabels = [];
+    const cached = loadJSON(KEEP_CACHE_KEY, null);
+    this.extNotes = Array.isArray(cached?.notes) ? cached.notes : [];
+    this.extLabels = Array.isArray(cached?.labels) ? cached.labels : [];
     this.extMeta = null;
     this.activeLabel = '';
     this.visibleLimit = INITIAL_VISIBLE;
-    this.hasMoreRemote = true;
+    this.hasMoreRemote = cached ? Boolean(cached.hasMore) : true;
     this.didDeepSync = false;
     this.isSyncing = false;
     this.isCreating = false;
@@ -52,7 +54,7 @@ export class KeepWidget {
     return compareSemver(extensionBridge.version, MIN_EXT_VERSION) < 0;
   }
 
-  _triggerSync({ toastMsg = null, deep = false } = {}) {
+  _triggerSync({ toastMsg = null, deep = false, label = '', allowTabFallback = true } = {}) {
     this.isSyncing = true;
     if (deep) this.didDeepSync = true;
     this.render();
@@ -60,8 +62,9 @@ export class KeepWidget {
     extensionBridge.syncKeep({
       background: true,
       email: googleAuth.userEmail || '',
-      label: this.activeLabel || '',
+      label,
       deep,
+      allowTabFallback,
     });
   }
 
@@ -97,12 +100,16 @@ export class KeepWidget {
     this.labelSelect?.addEventListener('change', () => {
       this.activeLabel = this.labelSelect.value || '';
       this.visibleLimit = INITIAL_VISIBLE;
-      this.didDeepSync = false;
-      this.hasMoreRemote = true;
-      if (extensionBridge.connected) {
-        this._triggerSync();
-      } else {
-        this.render();
+      // Filter already-loaded notes instantly in memory (zero tabs opened!)
+      this.render();
+      // Only fetch label view from Keep if we have zero matching notes locally
+      if (this.activeLabel && extensionBridge.connected) {
+        const localMatches = this.extNotes.filter((n) =>
+          (n.labels || []).some((l) => l.toLowerCase() === this.activeLabel.toLowerCase())
+        );
+        if (!localMatches.length) {
+          this._triggerSync({ label: this.activeLabel, allowTabFallback: true });
+        }
       }
     });
 
@@ -195,13 +202,23 @@ export class KeepWidget {
 
   _subscribeBridge() {
     extensionBridge.subscribe((msg) => {
-      if (msg.type === 'PONG' && !this.extNotes.length && !this.isSyncing) {
-        this._triggerSync();
+      if (msg.type === 'PONG' && !this.isSyncing) {
+        // Silent zero-tab sync first (only allow tab fallback if we have zero cached notes)
+        this._triggerSync({ allowTabFallback: !this.extNotes.length });
         return;
       }
       if (msg.type === 'KEEP_DATA') {
         this.isSyncing = false;
-        this.extNotes = msg.payload?.notes || [];
+        const incomingNotes = msg.payload?.notes || [];
+        const incomingActiveLabel = msg.payload?.activeLabel || '';
+        if (incomingActiveLabel) {
+          // Merge label-specific notes without wiping the full cached note list
+          const existingById = new Map(this.extNotes.map((n) => [n.id, n]));
+          for (const n of incomingNotes) existingById.set(n.id, n);
+          this.extNotes = Array.from(existingById.values());
+        } else if (incomingNotes.length || !this.extNotes.length) {
+          this.extNotes = incomingNotes;
+        }
         this.extMeta = msg.payload || null;
         if (typeof msg.payload?.reachedEnd === 'boolean') {
           this.hasMoreRemote = !msg.payload.reachedEnd;
@@ -215,6 +232,14 @@ export class KeepWidget {
         this.extLabels = Array.from(new Set([...this.extLabels, ...incomingLabels, ...fromNotes])).sort((a, b) =>
           a.localeCompare(b)
         );
+        if (this.extNotes.length || this.extLabels.length) {
+          saveJSON(KEEP_CACHE_KEY, {
+            notes: this.extNotes,
+            labels: this.extLabels,
+            hasMore: this.hasMoreRemote,
+            updatedAt: Date.now(),
+          });
+        }
         this._renderLabelSelector();
       }
       if (msg.type === 'KEEP_CREATE_RESULT') {
@@ -261,9 +286,10 @@ export class KeepWidget {
     this.render();
   }
 
-  async refresh() {
+  async refresh({ backgroundOnly = false } = {}) {
     if (extensionBridge.connected) {
-      this._triggerSync();
+      // Never pop open a tab during automatic/background refresh — try zero-tab fetch only
+      this._triggerSync({ allowTabFallback: !backgroundOnly && !this.extNotes.length });
       return;
     }
     this.render();

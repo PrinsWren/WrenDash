@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Daily Hub Keep Companion",
-  "version": "1.4.0",
-  "description": "Local-only background Google Keep sync for Daily Hub — view, filter by label, open specific notes, and create new notes in Google Keep.",
+  "version": "1.5.0",
+  "description": "Local-only background Google Keep sync for Daily Hub — zero-tab preload sync, instant local cache, label filtering, and note creation.",
   "permissions": [
     "tabs",
-    "scripting"
+    "scripting",
+    "storage"
   ],
   "host_permissions": [
     "https://keep.google.com/*",

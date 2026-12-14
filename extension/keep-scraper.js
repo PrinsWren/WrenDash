@@ -96,33 +96,80 @@
     return 'default';
   }
 
+  function decodeJsStringLiteral(raw) {
+    let out = '';
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch !== '\\' || i + 1 >= raw.length) {
+        out += ch;
+        continue;
+      }
+      const next = raw[++i];
+      if (next === 'x' && i + 2 < raw.length) {
+        const hex = raw.slice(i + 1, i + 3);
+        if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 2;
+          continue;
+        }
+      } else if (next === 'u' && i + 4 < raw.length) {
+        const hex = raw.slice(i + 1, i + 5);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 4;
+          continue;
+        }
+      }
+      const simple = { "'": "'", '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+      out += next in simple ? simple[next] : next;
+    }
+    return out;
+  }
+
   function scrapeBootstrapLabels() {
     const labels = new Set();
+    const patterns = [
+      /preloadUserInfo\(\s*JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g,
+      /preloadUserInfo\(\s*JSON\.parse\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g,
+    ];
+
+    const collectLabelsDeep = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj)) {
+        for (const item of obj) collectLabelsDeep(item);
+        return;
+      }
+      if (Array.isArray(obj.labels)) {
+        for (const lbl of obj.labels) {
+          if (!lbl || typeof lbl !== 'object') continue;
+          if (lbl.timestamps?.deleted && lbl.timestamps.deleted !== '1970-01-01T00:00:00.000Z') continue;
+          const name = (lbl.name || '').trim();
+          if (name && !RESERVED_NAV_ITEMS.has(name.toLowerCase())) labels.add(name);
+        }
+      }
+      for (const val of Object.values(obj)) {
+        if (val && typeof val === 'object') collectLabelsDeep(val);
+      }
+    };
+
     try {
       for (const script of document.scripts) {
         const raw = script.textContent || '';
-        if (!raw || raw.length < 40) continue;
-        // Google Keep embeds user labels inside bootstrap loadChunk / preload JSON scripts
-        if (!raw.includes('loadChunk') && !raw.includes('labels') && !raw.includes('labelIds')) continue;
-
-        // Decode JS hex/unicode escapes in Keep's loadChunk JSON string if needed
-        let decoded = raw;
-        if (raw.includes('\\x22')) {
-          decoded = raw.replace(/\\x22/g, '"').replace(/\\x5b/g, '[').replace(/\\x5d/g, ']').replace(/\\x7b/g, '{').replace(/\\x7d/g, '}');
-        }
-
-        // Match {"mainId":...,"name":"LabelName"} or {"id":...,"name":"LabelName","timestamps":...}
-        const re = /"(?:mainId|id)"\s*:\s*"[^"]{4,80}"\s*,\s*"name"\s*:\s*"([^"\\]{1,50})"/g;
-        let m;
-        while ((m = re.exec(decoded)) !== null) {
-          const name = m[1].trim();
-          if (name && !RESERVED_NAV_ITEMS.has(name.toLowerCase()) && !/^https?:/i.test(name)) {
-            labels.add(name);
+        if (!raw || !raw.includes('preloadUserInfo')) continue;
+        for (const re of patterns) {
+          re.lastIndex = 0;
+          let m;
+          while ((m = re.exec(raw)) !== null) {
+            try {
+              collectLabelsDeep(JSON.parse(decodeJsStringLiteral(m[1])));
+            } catch {
+              // ignore
+            }
           }
         }
       }
     } catch {
-      // Ignore script parsing errors
+      // ignore
     }
     return Array.from(labels);
   }
@@ -148,20 +195,22 @@
       }
     });
 
-    // 2. Navigation drawer items (Google Keep uses div[role="menuitem"] / li inside drawer,
-    //    even when the sidebar is collapsed to icons — textContent still holds the label name!)
-    const navRoots = Array.from(
-      document.querySelectorAll('[role="navigation"], aside, .PvRhvb-qAWA2, .gb_Fd')
+    // 2. Always scan ALL sidebar menuitem elements across the page (never gated by Google top-bar selectors!)
+    //    Exclude header, dialogs, popup menus, and note cards.
+    const candidates = document.querySelectorAll(
+      '[role="menuitem"], [role="navigation"] [role="tab"], [role="navigation"] li, aside [role="tab"], aside li'
     );
-    const drawerItems = navRoots.length
-      ? navRoots.flatMap((root) =>
-          Array.from(root.querySelectorAll('[role="menuitem"], [role="tab"], [role="button"], li, a'))
-        )
-      : Array.from(document.querySelectorAll('[role="menuitem"]'));
-
-    drawerItems.forEach((item) => {
-      if (item.closest('[role="dialog"]') || item.closest('[role="menu"]')) return;
-      // Read textContent too so collapsed sidebar items (display:none text spans) are still captured!
+    candidates.forEach((item) => {
+      if (
+        item.closest('header') ||
+        item.closest('[role="banner"]') ||
+        item.closest('[role="dialog"]') ||
+        item.closest('[role="menu"]') ||
+        item.closest('.IZ65Hb-n0tgWb') ||
+        item.closest('.IZ65Hb-TBnied')
+      ) {
+        return;
+      }
       const rawTxt = (item.innerText || item.textContent || '').trim();
       if (!rawTxt) return;
       const lines = rawTxt
@@ -171,7 +220,7 @@
       const txt = lines.length === 1 ? lines[0] : '';
       if (!txt || txt.length > 48) return;
       if (RESERVED_NAV_ITEMS.has(txt.toLowerCase())) return;
-      if (/^(open|close|search|refresh|settings|list view|grid view|sluiten|openen)/i.test(txt)) return;
+      if (/^(open|close|search|refresh|settings|list view|grid view|sluiten|openen|google|account)/i.test(txt)) return;
       labels.add(txt);
     });
 

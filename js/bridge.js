@@ -43,8 +43,8 @@ class ExtensionBridge {
     this.send('PING');
   }
 
-  syncKeep({ background = true, email = '', label = '', deep = false } = {}) {
-    this.send('SYNC_KEEP', { background, email, label, deep });
+  syncKeep({ background = true, email = '', label = '', deep = false, allowTabFallback = true } = {}) {
+    this.send('SYNC_KEEP', { background, email, label, deep, allowTabFallback });
   }
 
   openKeepNote({ keepId = null, isChecklist = false, title = '', snippet = '', email = '' } = {}) {

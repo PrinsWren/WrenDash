@@ -87,7 +87,7 @@ class DailyWorkspaceApp {
     setTimeout(() => extensionBridge.ping(), 800);
 
     setInterval(() => {
-      if (!document.hidden) this.refreshAll();
+      if (!document.hidden) this.refreshAll({ backgroundOnly: true });
     }, 5 * 60 * 1000);
   }
 
@@ -664,10 +664,11 @@ class DailyWorkspaceApp {
     });
   }
 
-  async refreshAll() {
+  async refreshAll({ backgroundOnly = false } = {}) {
     const ctx = {
       demoMode: this.settings.demoMode,
       demoData: this.demoData,
+      backgroundOnly,
     };
     await this.tasksWidget.refresh(ctx);
     await Promise.all([
