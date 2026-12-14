@@ -1,7 +1,7 @@
-// Daily Hub Companion Extension v1.6.0 — Reliable Google Keep Sync + Persistent Local Cache
-// - Full notes (titles, bodies, checklists, colors, pins, labels) come from Keep's rendered DOM
-//   (existing Keep tab first with zero new tabs, or silent auto-closing background tab only on manual/first sync).
-// - Full scroll pass caches ALL active notes upfront so Show More and label filtering are 100% instant & zero-tab.
+// Daily Hub Companion Extension v1.7.0 — Reliable Google Keep Sync + Archived Notes + Persistent Local Cache
+// - Full notes (titles, bodies, checklists, colors, pins, labels, archived notes) come from Keep's rendered DOM.
+// - Single sync caches BOTH active (#home) and archived (#archive) notes upfront so Show More,
+//   label filtering, and the Archived toggle are 100% instant & zero-tab.
 // - Zero-tab background fetch + anchor-based sidebar & card-chip detection reliably extract labels in any language.
 
 const DASHBOARD_PATTERNS = ['https://*.github.io/*', 'http://localhost/*', 'http://127.0.0.1/*'];
@@ -329,6 +329,7 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
 
     const res = await ensureScraperAndMessage(tempTab.id, 'SCRAPE_KEEP_DOM', {
       scroll: true,
+      includeArchive: !label,
       maxScrollSteps: 45,
       activeLabelFilter: label,
       knownLabels,
@@ -339,6 +340,7 @@ async function syncViaSilentBackgroundTab({ email = '', label = '', deep = false
     return {
       notes,
       labels,
+      includesArchive: Boolean(res?.includesArchive),
       hasMore: res?.reachedEnd === true ? false : notes.length > 0,
       reachedEnd: Boolean(res?.reachedEnd),
       error: notes.length
@@ -363,24 +365,31 @@ async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallb
     new Set([...(latestKeep.labels || []), ...preloadedLabels])
   ).sort((a, b) => a.localeCompare(b));
 
-  // Tier 1 (ZERO new tabs): Scrape an already-open keep.google.com tab if present
-  if (!label) {
+  // Tier 1 (ZERO new tabs): Scrape an already-open keep.google.com #home tab if present
+  // (only if we already synced archive once or tab fallback isn't allowed; preserve cached archived notes)
+  if (!label && (!allowTabFallback || latestKeep.includesArchive)) {
     try {
       const keepTabs = await chrome.tabs.query({ url: 'https://keep.google.com/*' });
-      if (keepTabs.length > 0 && keepTabs[0].id) {
-        const tabResult = await ensureScraperAndMessage(keepTabs[0].id, 'SCRAPE_KEEP_DOM', {
+      const homeTab = keepTabs.find((t) => {
+        const u = t.url || '';
+        return !/#(?:archive|trash|bin|label|search|reminders)/i.test(u);
+      });
+      if (homeTab?.id) {
+        const tabResult = await ensureScraperAndMessage(homeTab.id, 'SCRAPE_KEEP_DOM', {
           scroll: true,
           maxScrollSteps: 45,
           activeLabelFilter: '',
           knownLabels,
         });
         if (tabResult?.notes?.length) {
+          const cachedArchived = (latestKeep.notes || []).filter((n) => n.archived);
           const mergedLabels = Array.from(
             new Set([...knownLabels, ...(tabResult.labels || [])])
           ).sort((a, b) => a.localeCompare(b));
           latestKeep = {
-            notes: tabResult.notes,
+            notes: [...tabResult.notes, ...cachedArchived],
             labels: mergedLabels,
+            includesArchive: Boolean(latestKeep.includesArchive || cachedArchived.length),
             hasMore: tabResult.reachedEnd === true ? false : true,
             reachedEnd: Boolean(tabResult.reachedEnd),
             activeLabel: '',
@@ -409,7 +418,7 @@ async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallb
     return latestKeep;
   }
 
-  // Tier 2: Full DOM scrape in silent auto-closing background tab
+  // Tier 2: Full DOM scrape (#home + #archive) in silent auto-closing background tab
   const silentRes = await syncViaSilentBackgroundTab({ email, label, deep, knownLabels });
   const mergedLabels = Array.from(
     new Set([...knownLabels, ...(silentRes.labels || [])])
@@ -418,6 +427,7 @@ async function runSyncKeep({ email = '', label = '', deep = false, allowTabFallb
   latestKeep = {
     notes: silentRes.notes || [],
     labels: mergedLabels,
+    includesArchive: Boolean(silentRes.includesArchive),
     hasMore: Boolean(silentRes.hasMore),
     reachedEnd: Boolean(silentRes.reachedEnd),
     activeLabel: label || '',

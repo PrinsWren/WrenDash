@@ -599,7 +599,7 @@
     return m ? m[1] : null;
   }
 
-  function parseCardToNote(card, idx, sidebarLabels, knownLabelSetLower, activeLabelFilter) {
+  function parseCardToNote(card, idx, sidebarLabels, knownLabelSetLower, activeLabelFilter, archived = false) {
     const fullText = (card.innerText || '').trim();
     if (!fullText || /^Take a note/i.test(fullText)) return null;
 
@@ -625,15 +625,16 @@
 
     const labels = extractCardLabels(card, sidebarLabels, activeLabelFilter);
     const keepId = extractKeepIdFromCard(card);
-    const pinned = Boolean(card.querySelector('[aria-label="Unpin note"]'));
+    const pinned = archived ? false : Boolean(card.querySelector('[aria-label="Unpin note"]'));
 
     return {
-      id: keepId || `dom-keep-${idx}`,
+      id: keepId || `dom-keep-${archived ? 'arch-' : ''}${idx}`,
       keepId: keepId || null,
       title,
       body: listItems.length ? '' : body,
       checklist: listItems.length ? listItems : null,
       pinned,
+      archived: Boolean(archived),
       tint: detectTintFromBg(card),
       labels,
     };
@@ -680,7 +681,12 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  async function scrapeKeepNotesWithScroll({ maxScrollSteps = 45, activeLabelFilter = '', knownLabels = [] } = {}) {
+  async function scrapeKeepNotesWithScroll({
+    maxScrollSteps = 45,
+    activeLabelFilter = '',
+    knownLabels = [],
+    archived = false,
+  } = {}) {
     // Merge sidebar (opening collapsed drawer briefly if needed) + bootstrap + caller-supplied labels
     const discoveredSidebarLabels = await ensureSidebarLabelsLoaded();
     const sidebarLabels = Array.from(new Set([...discoveredSidebarLabels, ...(knownLabels || [])])).sort((a, b) =>
@@ -694,7 +700,7 @@
       let added = 0;
       const cards = findNoteCards();
       cards.forEach((card) => {
-        const note = parseCardToNote(card, notesByKey.size, sidebarLabels, knownLabelSetLower, activeLabelFilter);
+        const note = parseCardToNote(card, notesByKey.size, sidebarLabels, knownLabelSetLower, activeLabelFilter, archived);
         if (!note) return;
         const key = noteDedupeKey(note);
         if (!notesByKey.has(key)) {
@@ -777,6 +783,82 @@
       hasMore: !reachedEnd,
       reachedEnd,
     };
+  }
+
+  async function scrapeKeepHomeAndArchive({ maxScrollSteps = 45, knownLabels = [] } = {}) {
+    const homeRes = await scrapeKeepNotesWithScroll({
+      maxScrollSteps,
+      activeLabelFilter: '',
+      knownLabels,
+      archived: false,
+    });
+
+    const homeNotes = homeRes.notes || [];
+    const activeKeys = new Set(homeNotes.map(noteDedupeKey));
+    const activeIds = new Set(homeNotes.map((n) => n.keepId).filter(Boolean));
+    const allLabels = new Set([...(knownLabels || []), ...(homeRes.labels || [])]);
+
+    // Switch same background tab to #archive via SPA hash (zero extra tabs!)
+    try {
+      window.location.hash = '#archive';
+      await sleep(420);
+
+      // Wait for Keep's view to transition away from #home cards
+      const knownLower = new Set(Array.from(allLabels).map((l) => l.toLowerCase()));
+      const sidebarArr = Array.from(allLabels);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const cards = findNoteCards();
+        if (!cards.length) {
+          await sleep(240);
+          continue;
+        }
+        let hasNonHomeCard = false;
+        for (const c of cards.slice(0, 6)) {
+          const parsed = parseCardToNote(c, 0, sidebarArr, knownLower, '', true);
+          if (!parsed) continue;
+          const isHome = activeKeys.has(noteDedupeKey(parsed)) || (parsed.keepId && activeIds.has(parsed.keepId));
+          if (!isHome) {
+            hasNonHomeCard = true;
+            break;
+          }
+        }
+        if (hasNonHomeCard) {
+          await sleep(320);
+          break;
+        }
+        await sleep(220);
+      }
+
+      const archRes = await scrapeKeepNotesWithScroll({
+        maxScrollSteps: 35,
+        activeLabelFilter: '',
+        knownLabels: Array.from(allLabels),
+        archived: true,
+      });
+
+      const archiveNotes = (archRes.notes || []).filter((n) => {
+        if (n.keepId && activeIds.has(n.keepId)) return false;
+        if (activeKeys.has(noteDedupeKey(n))) return false;
+        return true;
+      });
+      for (const lbl of archRes.labels || []) allLabels.add(lbl);
+
+      return {
+        notes: [...homeNotes, ...archiveNotes],
+        labels: Array.from(allLabels).sort((a, b) => a.localeCompare(b)),
+        includesArchive: true,
+        hasMore: false,
+        reachedEnd: true,
+      };
+    } catch {
+      return {
+        notes: homeNotes,
+        labels: Array.from(allLabels).sort((a, b) => a.localeCompare(b)),
+        includesArchive: false,
+        hasMore: Boolean(homeRes.hasMore),
+        reachedEnd: Boolean(homeRes.reachedEnd),
+      };
+    }
   }
 
   async function openSpecificNoteInDom({ title = '', snippet = '' } = {}) {
@@ -945,11 +1027,19 @@
 
     if (msg.type === 'SCRAPE_KEEP_DOM') {
       const opts = msg.payload || {};
+      if (opts.includeArchive && !opts.activeLabelFilter) {
+        scrapeKeepHomeAndArchive({
+          maxScrollSteps: opts.maxScrollSteps || 45,
+          knownLabels: opts.knownLabels || [],
+        }).then((res) => sendResponse(res));
+        return true;
+      }
       if (opts.scroll) {
         scrapeKeepNotesWithScroll({
           maxScrollSteps: opts.maxScrollSteps || 45,
           activeLabelFilter: opts.activeLabelFilter || '',
           knownLabels: opts.knownLabels || [],
+          archived: Boolean(opts.archived),
         }).then((res) => sendResponse(res));
         return true;
       }

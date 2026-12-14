@@ -251,12 +251,13 @@
               <button data-view="schedule" role="tab">Schedule</button>
             </div>
 
-            <button id="toggle-sidebar-btn" class="icon-btn-sm" title="Toggle right Tasks &amp; Keep panel" aria-label="Toggle right sidebar">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-                <line x1="15" y1="3" x2="15" y2="21"></line>
+            <a class="icon-btn-sm" id="open-gcal-btn" href="https://calendar.google.com" target="_blank" rel="noopener noreferrer" title="Open Google Calendar" aria-label="Open Google Calendar">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
               </svg>
-            </button>
+            </a>
           </div>
         </div>
 
@@ -388,6 +389,13 @@
             </form>
 
             <div id="keep-content" class="side-list keep-side-list"></div>
+            <div class="panel-footer hidden" id="keep-panel-footer">
+              <label class="checkbox-label tiny" title="Also show archived Google Keep notes">
+                <input type="checkbox" id="keep-show-archived" />
+                <span>Archived</span>
+              </label>
+              <span id="keep-meta" class="muted tiny"></span>
+            </div>
           </div>
         </section>
       </aside>
@@ -660,8 +668,8 @@
           <li>
             <strong>Download &amp; unzip the extension</strong>
             <div class="step-action">
-              <a href="./wrendash-keep-extension.zip?v=1.6.0" download="wrendash-keep-extension.zip" class="btn btn-primary btn-sm">
-                Download Extension v1.6.0 (.zip)
+              <a href="./wrendash-keep-extension.zip?v=1.7.0" download="wrendash-keep-extension.zip" class="btn btn-primary btn-sm">
+                Download Extension v1.7.0 (.zip)
               </a>
             </div>
           </li>

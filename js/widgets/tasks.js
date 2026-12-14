@@ -101,10 +101,21 @@ export class TasksWidget {
     }
   }
 
+  _extractTimeFromDue(due) {
+    if (!due || typeof due !== 'string') return '';
+    // Google Tasks API normally sets T00:00:00.000Z for date-only tasks; preserve any non-midnight time
+    const m = due.match(/T(\d{2}):(\d{2})(?::\d{2})?/);
+    if (!m) return '';
+    if (m[1] === '00' && m[2] === '00') return '';
+    const d = new Date(due);
+    if (Number.isNaN(d.getTime())) return `${m[1]}:${m[2]}`;
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
   _hydrateTimes(list, listMeta = null) {
     return list.map((t) => ({
       ...t,
-      dueTime: t.dueTime || this.taskTimes[t.id] || '',
+      dueTime: t.dueTime || this.taskTimes[t.id] || this._extractTimeFromDue(t.due) || '',
       _listId: listMeta?.id ?? t._listId ?? this.activeListId,
       _listTitle: listMeta?.title ?? t._listTitle ?? '',
     }));

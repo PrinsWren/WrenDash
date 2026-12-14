@@ -1068,7 +1068,9 @@ export class CalendarWidget {
       );
       for (const ev of timedShadowEvs) {
         const s = new Date(ev.start.dateTime);
+        const rawEnd = ev.end?.dateTime && !ev.endTimeUnspecified ? new Date(ev.end.dateTime) : null;
         const startMin = s.getHours() * 60 + s.getMinutes();
+        const durMin = rawEnd && rawEnd > s ? (rawEnd - s) / 60000 : 0;
         const { taskId } = this._extractLinkedTaskInfo(ev);
         const linked = this.findTaskById?.(taskId, ev) || null;
         timedTaskItems.push({
@@ -1076,8 +1078,10 @@ export class CalendarWidget {
           ev,
           linked,
           startMin,
+          durMin,
           title: ev.summary || linked?.title || '(Untitled task)',
           timeLabel: this._formatTaskTimeLabel(s),
+          endTimeLabel: durMin > 0 ? this._formatTaskTimeLabel(rawEnd) : '',
           done: linked?.status === 'completed',
           listTitle: linked?._listTitle || '',
         });
@@ -1096,8 +1100,10 @@ export class CalendarWidget {
           kind: 'task',
           task: t,
           startMin,
+          durMin: 0,
           title: t.title || '(Untitled task)',
           timeLabel: this._formatTaskTimeLabel(t.dueTime),
+          endTimeLabel: '',
           done: t.status === 'completed',
           listTitle: t._listTitle || '',
         });
@@ -1105,8 +1111,13 @@ export class CalendarWidget {
 
       timedTaskItems.sort((a, b) => a.startMin - b.startMin);
       for (const item of timedTaskItems) {
-        const h = Math.max(0, Math.min(23, Math.floor(item.startMin / 60)));
-        activeHours[h] = true;
+        const spanMin = Math.max(15, item.durMin || 0);
+        const endMin = Math.min(1440, item.startMin + spanMin);
+        const hStart = Math.max(0, Math.min(23, Math.floor(item.startMin / 60)));
+        const hEnd = Math.max(hStart, Math.min(23, Math.floor(Math.max(item.startMin, endMin - 0.001) / 60)));
+        for (let h = hStart; h <= hEnd; h++) {
+          activeHours[h] = true;
+        }
       }
 
       return { d, ymd, timedRegular, timedTaskItems };
@@ -1146,20 +1157,24 @@ export class CalendarWidget {
         const blocks = positioned
           .map(({ ev, leftPct, widthPct, zIndex, headerRightInsetPct }) => {
             const s = new Date(ev.start.dateTime);
-            const e = new Date(ev.end?.dateTime || s.getTime() + 3600000);
+            const rawEnd = ev.end?.dateTime && !ev.endTimeUnspecified ? new Date(ev.end.dateTime) : null;
+            const hasDuration = Boolean(rawEnd && rawEnd > s);
+            const e = hasDuration ? rawEnd : s;
             const startMin = s.getHours() * 60 + s.getMinutes();
-            const durMin = Math.max(25, (e - s) / 60000);
-            const topPx = minutesToPx(startMin);
+            const durMin = hasDuration ? Math.max(25, (e - s) / 60000) : 25;
+            const rawTopPx = minutesToPx(startMin);
             const bottomPx = minutesToPx(Math.min(1440, startMin + durMin));
-            const heightPx = Math.max(22, bottomPx - topPx - 2);
+            const heightPx = Math.max(22, bottomPx - rawTopPx - 2);
+            const topPx = Math.min(rawTopPx, Math.max(0, totalGridHeight - heightPx));
             eventHeaderTops.push(topPx);
             const color = this._eventColor(ev);
             const fg = contrastTextColor(color);
             const lbl = this._eventLabel(ev);
-            const tipParts = [ev.summary || '(Untitled)', `${formatTime(s)} – ${formatTime(e)}`];
+            const timeRangeTxt = hasDuration ? `${formatTime(s)} – ${formatTime(e)}` : formatTime(s);
+            const tipParts = [ev.summary || '(Untitled)', timeRangeTxt];
             if (lbl?.name) tipParts.push(`[${lbl.name}]`);
             if (ev._calendarName) tipParts.push(`(${ev._calendarName})`);
-            const compact = heightPx < 36;
+            const compact = !hasDuration || heightPx < 36;
             const insetStyle = headerRightInsetPct > 0 ? `;padding-right:calc(${headerRightInsetPct}% + 6px)` : '';
 
             return `
@@ -1174,7 +1189,7 @@ export class CalendarWidget {
                 }</div>
                 ${
                   !compact
-                    ? `<div class="cal-event-block-time">${escapeHtml(formatTime(s))} – ${escapeHtml(formatTime(e))}${
+                    ? `<div class="cal-event-block-time">${escapeHtml(timeRangeTxt)}${
                         lbl?.name ? ` · ${escapeHtml(lbl.name)}` : ''
                       }</div>`
                     : ''
@@ -1187,10 +1202,15 @@ export class CalendarWidget {
         // Layout simultaneous timed tasks so they never obscure each other, while floating cleanly over long events
         const positionedTasks = this._layoutTimedTasks(timedTaskItems, eventHeaderTops, minutesToPx);
         const taskBlocks = positionedTasks
-          .map(({ item, topPx, leftCss, widthCss, zIndex }) => {
+          .map(({ item, topPx: rawTopPx, leftCss, widthCss, zIndex }) => {
             const done = item.done;
             const listHint = item.listTitle ? ` (${item.listTitle})` : '';
-            const tip = `${item.title}, ${item.timeLabel}${listHint} — click to view details`;
+            const hasDur = (item.durMin || 0) > 0;
+            const bottomPx = hasDur ? minutesToPx(Math.min(1440, item.startMin + item.durMin)) : rawTopPx + 22;
+            const heightPx = Math.max(22, hasDur ? bottomPx - rawTopPx - 2 : 22);
+            const topPx = Math.min(rawTopPx, Math.max(0, totalGridHeight - heightPx));
+            const timeDisplay = hasDur && item.endTimeLabel ? `${item.timeLabel} – ${item.endTimeLabel}` : item.timeLabel;
+            const tip = `${item.title}, ${timeDisplay}${listHint} — click to view details`;
             const dataAttrs =
               item.kind === 'shadow'
                 ? `data-event-id="${escapeHtml(item.ev.id)}"${
@@ -1206,15 +1226,15 @@ export class CalendarWidget {
 
             return `
               <div
-                class="cal-task-block ${done ? 'completed' : ''}"
+                class="cal-task-block ${done ? 'completed' : ''} ${heightPx >= 38 ? 'is-tall' : ''}"
                 ${dataAttrs}
-                style="top:${topPx}px;height:22px;left:${leftCss};width:${widthCss};z-index:${zIndex}"
+                style="top:${topPx}px;height:${heightPx}px;left:${leftCss};width:${widthCss};z-index:${zIndex}"
                 title="${escapeHtml(tip)}"
               >
                 <span class="cal-task-check" data-cal-task-toggle title="Toggle complete">${this._taskCheckIconSvg(done)}</span>
                 <span class="cal-task-label"><span class="cal-task-title">${escapeHtml(
                   item.title
-                )}</span><span class="cal-task-time">, ${escapeHtml(item.timeLabel)}</span></span>
+                )}</span><span class="cal-task-time">, ${escapeHtml(timeDisplay)}</span></span>
               </div>
             `;
           })
@@ -1590,9 +1610,12 @@ export class CalendarWidget {
 
         const evRows = dayEvs
           .map((ev) => {
-            const timeTxt = this._isAllDay(ev)
-              ? 'All day'
-              : `${formatTime(ev.start.dateTime)} – ${formatTime(ev.end?.dateTime || ev.start.dateTime)}`;
+            let timeTxt = 'All day';
+            if (!this._isAllDay(ev)) {
+              const s = new Date(ev.start.dateTime);
+              const rawEnd = ev.end?.dateTime && !ev.endTimeUnspecified ? new Date(ev.end.dateTime) : null;
+              timeTxt = rawEnd && rawEnd > s ? `${formatTime(s)} – ${formatTime(rawEnd)}` : formatTime(s);
+            }
             const color = this._eventColor(ev);
             const lbl = this._eventLabel(ev);
             return `
@@ -1754,8 +1777,9 @@ export class CalendarWidget {
       timeEl.textContent = `All day · ${ev.start.date}`;
     } else {
       const s = new Date(ev.start.dateTime);
-      const e = new Date(ev.end?.dateTime || s.getTime() + 3600000);
-      timeEl.textContent = `${s.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })} · ${formatTime(s)} – ${formatTime(e)}`;
+      const rawEnd = ev.end?.dateTime && !ev.endTimeUnspecified ? new Date(ev.end.dateTime) : null;
+      const rangeTxt = rawEnd && rawEnd > s ? `${formatTime(s)} – ${formatTime(rawEnd)}` : formatTime(s);
+      timeEl.textContent = `${s.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })} · ${rangeTxt}`;
     }
 
     const locEl = document.getElementById('detail-location');

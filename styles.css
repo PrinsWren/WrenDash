@@ -692,6 +692,7 @@ code {
   position: absolute;
   left: 3px;
   right: 3px;
+  min-height: 22px;
   border-radius: 6px;
   padding: 0 7px 0 5px;
   font-size: 11px;
@@ -708,6 +709,10 @@ code {
   overflow: hidden;
   white-space: nowrap;
   transition: filter 120ms ease, box-shadow 120ms ease;
+}
+.cal-task-block.is-tall {
+  align-items: flex-start;
+  padding-top: 4px;
 }
 .cal-task-block:hover {
   filter: brightness(1.06);
@@ -953,6 +958,7 @@ code {
   position: absolute;
   left: 2px;
   right: 2px;
+  min-height: 22px;
   border-radius: 7px;
   padding: 3px 7px;
   font-size: 11.5px;
@@ -1460,6 +1466,36 @@ code {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+
+.keep-note-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.keep-note.is-archived {
+  opacity: 0.82;
+  border-style: dashed;
+}
+
+.keep-archived-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.keep-empty-archived {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
 .keep-note-open {

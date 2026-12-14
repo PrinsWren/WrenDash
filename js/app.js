@@ -124,15 +124,13 @@ class DailyWorkspaceApp {
   }
 
   _initCollapsiblePanels() {
+    // Ensure right sidebar stays visible now that the top-right action opens Google Calendar
     const mainSplit = document.getElementById('main-split');
-    mainSplit?.classList.toggle('sidebar-hidden', Boolean(this.collapsed.sidebarHidden));
-
-    document.getElementById('toggle-sidebar-btn')?.addEventListener('click', () => {
-      const hidden = !mainSplit.classList.contains('sidebar-hidden');
-      mainSplit.classList.toggle('sidebar-hidden', hidden);
-      this.collapsed.sidebarHidden = hidden;
+    mainSplit?.classList.remove('sidebar-hidden');
+    if (this.collapsed.sidebarHidden) {
+      this.collapsed.sidebarHidden = false;
       saveJSON(COLLAPSED_KEY, this.collapsed);
-    });
+    }
 
     document.querySelectorAll('[data-panel]').forEach((panel) => {
       const id = panel.dataset.panel;

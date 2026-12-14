@@ -81,6 +81,17 @@ export function createDemoData() {
         description: 'Key milestone week for launching the Daily Hub dashboard.',
       },
       {
+        id: 'demo-ev-zero-task',
+        summary: 'Daily Check-in',
+        eventType: 'task',
+        start: { dateTime: isoAt(0, 8, 30) },
+        end: { dateTime: isoAt(0, 8, 30) },
+        _calendarId: 'cal-personal',
+        _calendarName: 'Personal',
+        _calendarColor: '#039be5',
+        description: 'Singular-time task with zero duration — stays visible at 08:30 with minimum height.',
+      },
+      {
         id: 'demo-ev-1',
         summary: 'Morning Standup',
         start: { dateTime: isoAt(0, 9, 30) },

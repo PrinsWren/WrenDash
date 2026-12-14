@@ -4,8 +4,9 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const INITIAL_VISIBLE = 6;
 const SHOW_MORE_STEP = 12;
-const MIN_EXT_VERSION = '1.6.0';
+const MIN_EXT_VERSION = '1.7.0';
 const KEEP_CACHE_KEY = 'daily_hub_keep_cache_v2';
+const KEEP_SHOW_ARCHIVED_KEY = 'daily_hub_keep_show_archived_v1';
 
 function compareSemver(a, b) {
   const pa = String(a || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
@@ -26,6 +27,7 @@ export class KeepWidget {
     this.cachedExtVersion = cached?.extVersion || '';
     this.extMeta = null;
     this.activeLabel = '';
+    this.showArchived = Boolean(loadJSON(KEEP_SHOW_ARCHIVED_KEY, false));
     this.visibleLimit = INITIAL_VISIBLE;
     this.isSyncing = false;
     this.isCreating = false;
@@ -36,6 +38,10 @@ export class KeepWidget {
     this.contentEl = document.getElementById('keep-content');
     this.badge = document.getElementById('badge-keep');
     this.labelSelect = document.getElementById('keep-label-select');
+    this.footerEl = document.getElementById('keep-panel-footer');
+    this.archivedCheckbox = document.getElementById('keep-show-archived');
+    this.metaEl = document.getElementById('keep-meta');
+    if (this.archivedCheckbox) this.archivedCheckbox.checked = this.showArchived;
     this.addTriggerBtn = document.getElementById('keep-add-trigger');
     this.addForm = document.getElementById('add-keep-form');
     this.titleInput = document.getElementById('keep-new-title');
@@ -99,6 +105,13 @@ export class KeepWidget {
       this.activeLabel = this.labelSelect.value || '';
       this.visibleLimit = INITIAL_VISIBLE;
       // Filter cached notes instantaneously in memory (zero tabs opened!)
+      this.render();
+    });
+
+    this.archivedCheckbox?.addEventListener('change', () => {
+      this.showArchived = Boolean(this.archivedCheckbox.checked);
+      saveJSON(KEEP_SHOW_ARCHIVED_KEY, this.showArchived);
+      this.visibleLimit = INITIAL_VISIBLE;
       this.render();
     });
 
@@ -178,6 +191,11 @@ export class KeepWidget {
         this.openKeepSetup?.();
       } else if (action === 'show-more') {
         this.visibleLimit += SHOW_MORE_STEP;
+        this.render();
+      } else if (action === 'enable-archived') {
+        this.showArchived = true;
+        if (this.archivedCheckbox) this.archivedCheckbox.checked = true;
+        saveJSON(KEEP_SHOW_ARCHIVED_KEY, true);
         this.render();
       }
     };
@@ -315,6 +333,7 @@ export class KeepWidget {
       this.badge.textContent = '0';
       this.addTriggerBtn?.classList.add('hidden');
       this.addForm?.classList.add('hidden');
+      this.footerEl?.classList.add('hidden');
       this._lastDisplayedNotes = [];
       this.contentEl.innerHTML = `
         <div class="keep-install-note">
@@ -330,12 +349,19 @@ export class KeepWidget {
       return;
     }
 
+    this.footerEl?.classList.remove('hidden');
+
     // Show collapsible "+ Add a note" button when form is closed
     if (this.addForm?.classList.contains('hidden')) {
       this.addTriggerBtn?.classList.remove('hidden');
     }
 
-    const visible = this.extNotes.filter((n) => {
+    const totalArchived = this.extNotes.filter((n) => n.archived).length;
+    if (this.metaEl) {
+      this.metaEl.textContent = totalArchived ? `${totalArchived} archived` : '';
+    }
+
+    const matchingAll = this.extNotes.filter((n) => {
       if (this.activeLabel) {
         const hasLbl = (n.labels || []).some((l) => l.toLowerCase() === this.activeLabel.toLowerCase());
         const syncedForActiveLabel =
@@ -348,10 +374,25 @@ export class KeepWidget {
       return hay.includes(this.filterText);
     });
 
+    const archivedMatchingCount = matchingAll.filter((n) => n.archived).length;
+    const visible = this.showArchived ? matchingAll : matchingAll.filter((n) => !n.archived);
+
     this.badge.textContent = String(visible.length);
 
     if (!visible.length) {
       this._lastDisplayedNotes = [];
+      if (!this.isSyncing && !this.showArchived && archivedMatchingCount > 0) {
+        const scope = this.activeLabel ? ` in "${escapeHtml(this.activeLabel)}"` : '';
+        this.contentEl.innerHTML = `
+          <div class="empty-state keep-empty-archived">
+            <div>No active notes${scope} (${archivedMatchingCount} archived).</div>
+            <button type="button" class="btn btn-subtle btn-xs" data-keep-action="enable-archived">
+              Show archived
+            </button>
+          </div>
+        `;
+        return;
+      }
       this.contentEl.innerHTML = `<div class="empty-state">${
         this.isSyncing
           ? 'Syncing Google Keep notes…'
@@ -389,24 +430,28 @@ export class KeepWidget {
           : '';
 
         const headerTitle = n.title || (n.pinned ? 'Pinned Note' : '');
+        const archivedTag = n.archived ? '<span class="keep-archived-tag">Archived</span>' : '';
 
         return `
-          <div class="keep-note" data-tint="${escapeHtml(n.tint || 'default')}">
+          <div class="keep-note ${n.archived ? 'is-archived' : ''}" data-tint="${escapeHtml(n.tint || 'default')}">
             <div class="keep-note-head">
               <div class="keep-note-title">${escapeHtml(headerTitle)}</div>
-              <button
-                type="button"
-                class="icon-btn-xs keep-note-open"
-                data-open-note-idx="${idx}"
-                title="Open this note in Google Keep"
-                aria-label="Open this note in Google Keep"
-              >
-                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                  <polyline points="15 3 21 3 21 9"></polyline>
-                  <line x1="10" y1="14" x2="21" y2="3"></line>
-                </svg>
-              </button>
+              <div class="keep-note-head-actions">
+                ${archivedTag}
+                <button
+                  type="button"
+                  class="icon-btn-xs keep-note-open"
+                  data-open-note-idx="${idx}"
+                  title="Open this note in Google Keep"
+                  aria-label="Open this note in Google Keep"
+                >
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                    <polyline points="15 3 21 3 21 9"></polyline>
+                    <line x1="10" y1="14" x2="21" y2="3"></line>
+                  </svg>
+                </button>
+              </div>
             </div>
             ${n.body ? `<div class="keep-note-body">${escapeHtml(n.body)}</div>` : ''}
             ${checklistHtml}
