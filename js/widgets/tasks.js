@@ -10,6 +10,8 @@ export class TasksWidget {
     this.activeListId = null;
     this.tasks = [];
     this.taskTimes = loadJSON(TASK_TIMES_KEY, {}); // { [taskId]: "14:30" }
+    this.resolvedTasksCache = new Map(); // taskId -> task | null
+    this.otherListTasksCache = new Map(); // listId -> tasks[]
     this.expandedTaskIds = new Set();
     this.showCompleted = false;
     this.filterText = '';
@@ -105,6 +107,99 @@ export class TasksWidget {
     return this.tasks;
   }
 
+  _matchTaskInList(list, taskId, ev) {
+    if (!Array.isArray(list) || !list.length) return null;
+    if (taskId) {
+      const byId = list.find(
+        (t) => t.id === taskId || (t.webViewLink && t.webViewLink.includes(`/task/${taskId}`))
+      );
+      if (byId) return byId;
+    }
+    if (ev?.summary) {
+      const evTitle = ev.summary.trim().toLowerCase();
+      const evYmd = ev.start?.date || (ev.start?.dateTime ? ev.start.dateTime.slice(0, 10) : '');
+      const byTitleDate = list.find((t) => {
+        if ((t.title || '').trim().toLowerCase() !== evTitle) return false;
+        if (!evYmd || !t.due) return true;
+        return t.due.slice(0, 10) === evYmd;
+      });
+      if (byTitleDate) return byTitleDate;
+    }
+    return null;
+  }
+
+  findTaskById(taskId, ev = null) {
+    const activeMatch = this._matchTaskInList(this.tasks, taskId, ev);
+    if (activeMatch) {
+      return { ...activeMatch, _listId: this.activeListId };
+    }
+    if (taskId && this.resolvedTasksCache.has(taskId)) {
+      return this.resolvedTasksCache.get(taskId);
+    }
+    for (const [listId, items] of this.otherListTasksCache.entries()) {
+      const m = this._matchTaskInList(items, taskId, ev);
+      if (m) return { ...m, _listId: listId };
+    }
+    return null;
+  }
+
+  async resolveTaskById(taskId, ev = null) {
+    const existing = this.findTaskById(taskId, ev);
+    if (existing) return existing;
+    if (taskId && this.resolvedTasksCache.has(taskId)) return null;
+    if (!googleAuth.isSignedIn() || !this.lists.length) return null;
+
+    // 1. Try direct task GET across lists (fast when taskId matches API task.id)
+    if (taskId) {
+      for (const list of this.lists) {
+        try {
+          const t = await googleAuth.fetchJson(
+            `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks/${encodeURIComponent(taskId)}`
+          );
+          if (t && !t.deleted) {
+            const hydrated = { ...t, dueTime: this.taskTimes[t.id] || '', _listId: list.id };
+            this.resolvedTasksCache.set(taskId, hydrated);
+            return hydrated;
+          }
+        } catch {
+          // Not in this list (404) or legacy ID format — continue
+        }
+      }
+    }
+
+    // 2. Fallback: load other task lists once and match by id, webViewLink, or title+date
+    for (const list of this.lists) {
+      if (list.id === this.activeListId) continue;
+      let items = this.otherListTasksCache.get(list.id);
+      if (!items) {
+        try {
+          const params = new URLSearchParams({
+            showCompleted: 'true',
+            showHidden: 'true',
+            maxResults: '100',
+          });
+          const res = await googleAuth.fetchJson(
+            `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(list.id)}/tasks?${params}`
+          );
+          items = this._hydrateTimes((res.items || []).filter((t) => !t.deleted));
+          this.otherListTasksCache.set(list.id, items);
+        } catch {
+          items = [];
+          this.otherListTasksCache.set(list.id, items);
+        }
+      }
+      const match = this._matchTaskInList(items, taskId, ev);
+      if (match) {
+        const hydrated = { ...match, _listId: list.id };
+        if (taskId) this.resolvedTasksCache.set(taskId, hydrated);
+        return hydrated;
+      }
+    }
+
+    if (taskId) this.resolvedTasksCache.set(taskId, null);
+    return null;
+  }
+
   setFilter(text) {
     this.filterText = text.trim().toLowerCase();
     this.render();
@@ -113,6 +208,8 @@ export class TasksWidget {
   async refresh({ demoMode, demoData }) {
     this.demoMode = demoMode;
     this.demoData = demoData;
+    this.resolvedTasksCache.clear();
+    this.otherListTasksCache.clear();
 
     if (googleAuth.isSignedIn()) {
       this.container.innerHTML = '<div class="empty-state">Loading tasks…</div>';
@@ -247,22 +344,34 @@ export class TasksWidget {
     }
   }
 
-  async toggleTask(taskId, completed) {
+  async toggleTask(taskId, completed, listId = null) {
+    const targetListId = listId || this.activeListId;
     const task = this.tasks.find((t) => t.id === taskId);
-    if (!task) return;
-    const nextStatus = completed ? 'completed' : 'needsAction';
-    const prevStatus = task.status;
-    task.status = nextStatus;
-    this.render();
-    this.onTasksChanged?.();
+    const cachedOther =
+      !task && targetListId
+        ? (this.otherListTasksCache.get(targetListId) || []).find((t) => t.id === taskId)
+        : null;
+    const cachedResolved = this.resolvedTasksCache.get(taskId);
+    const targetTask = task || cachedOther || cachedResolved;
+    if (!targetTask && !googleAuth.isSignedIn()) return;
 
-    if (googleAuth.isSignedIn() && this.activeListId) {
+    const nextStatus = completed ? 'completed' : 'needsAction';
+    const prevStatus = targetTask?.status;
+    if (task) task.status = nextStatus;
+    if (cachedOther) cachedOther.status = nextStatus;
+    if (cachedResolved) cachedResolved.status = nextStatus;
+    if (task) {
+      this.render();
+      this.onTasksChanged?.();
+    }
+
+    if (googleAuth.isSignedIn() && targetListId) {
       try {
         const body = completed
           ? { status: 'completed' }
           : { status: 'needsAction', completed: null };
         await googleAuth.fetchJson(
-          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks/${encodeURIComponent(
+          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(targetListId)}/tasks/${encodeURIComponent(
             taskId
           )}`,
           {
@@ -270,41 +379,58 @@ export class TasksWidget {
             body: JSON.stringify(body),
           }
         );
+        if (!task) showToast(completed ? 'Task marked completed' : 'Task marked incomplete');
       } catch (err) {
-        task.status = prevStatus;
-        this.render();
-        this.onTasksChanged?.();
+        if (task) task.status = prevStatus;
+        if (cachedOther) cachedOther.status = prevStatus;
+        if (cachedResolved) cachedResolved.status = prevStatus;
+        if (task) {
+          this.render();
+          this.onTasksChanged?.();
+        }
         showToast(`Failed to update task: ${err.message}`);
       }
     }
   }
 
-  async deleteTask(taskId) {
+  async deleteTask(taskId, listId = null) {
+    const targetListId = listId || this.activeListId;
     const idx = this.tasks.findIndex((t) => t.id === taskId);
-    if (idx === -1) return;
-    const removed = this.tasks[idx];
-    this.tasks.splice(idx, 1);
-    delete this.taskTimes[taskId];
-    saveJSON(TASK_TIMES_KEY, this.taskTimes);
-    this.render();
-    this.onTasksChanged?.();
+    const removed = idx !== -1 ? this.tasks[idx] : null;
+    if (idx !== -1) {
+      this.tasks.splice(idx, 1);
+      delete this.taskTimes[taskId];
+      saveJSON(TASK_TIMES_KEY, this.taskTimes);
+      this.render();
+      this.onTasksChanged?.();
+    }
+    this.resolvedTasksCache.delete(taskId);
+    if (targetListId && this.otherListTasksCache.has(targetListId)) {
+      const list = this.otherListTasksCache.get(targetListId);
+      this.otherListTasksCache.set(
+        targetListId,
+        list.filter((t) => t.id !== taskId)
+      );
+    }
 
-    if (googleAuth.isSignedIn() && this.activeListId) {
+    if (googleAuth.isSignedIn() && targetListId) {
       try {
         await googleAuth.fetchJson(
-          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks/${encodeURIComponent(
+          `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(targetListId)}/tasks/${encodeURIComponent(
             taskId
           )}`,
           { method: 'DELETE' }
         );
         showToast('Task deleted');
       } catch (err) {
-        this.tasks.splice(idx, 0, removed);
-        this.render();
-        this.onTasksChanged?.();
+        if (removed && idx !== -1) {
+          this.tasks.splice(idx, 0, removed);
+          this.render();
+          this.onTasksChanged?.();
+        }
         showToast(`Failed to delete task: ${err.message}`);
       }
-    } else {
+    } else if (removed) {
       showToast('Task deleted');
     }
   }

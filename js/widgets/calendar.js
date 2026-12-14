@@ -65,8 +65,10 @@ function addDays(date, n) {
 }
 
 export class CalendarWidget {
-  constructor({ getTasks, onToggleTask, onDeleteTask, onRequestCreate }) {
+  constructor({ getTasks, findTaskById, resolveTaskById, onToggleTask, onDeleteTask, onRequestCreate }) {
     this.getTasks = getTasks;
+    this.findTaskById = findTaskById;
+    this.resolveTaskById = resolveTaskById;
     this.onToggleTask = onToggleTask;
     this.onDeleteTask = onDeleteTask;
     this.onRequestCreate = onRequestCreate;
@@ -230,12 +232,20 @@ export class CalendarWidget {
     document.getElementById('detail-complete-task-btn')?.addEventListener('click', async () => {
       if (!this._activeDetailTask) return;
       const done = this._activeDetailTask.status !== 'completed';
-      await this.onToggleTask?.(this._activeDetailTask.id, done);
+      await this.onToggleTask?.(this._activeDetailTask.id, done, this._activeDetailTask._listId);
       close();
     });
     document.getElementById('detail-delete-btn')?.addEventListener('click', async () => {
       if (this._activeDetailTask) {
-        await this.onDeleteTask?.(this._activeDetailTask.id);
+        const linkedEv = this._activeDetailEvent;
+        await this.onDeleteTask?.(this._activeDetailTask.id, this._activeDetailTask._listId);
+        if (linkedEv) {
+          const idx = this.events.findIndex((e) => e.id === linkedEv.id);
+          if (idx !== -1) {
+            this.events.splice(idx, 1);
+            this.render();
+          }
+        }
         close();
         return;
       }
@@ -664,6 +674,24 @@ export class CalendarWidget {
     return '';
   }
 
+  _extractLinkedTaskInfo(ev) {
+    const rawDesc = ev?.description || '';
+    const taskUrlMatch = rawDesc.match(/https?:\/\/tasks\.google\.com\/task\/([A-Za-z0-9_-]+)/i);
+    const taskId = taskUrlMatch?.[1] || null;
+    const taskUrl = taskUrlMatch?.[0] || null;
+
+    // Strip Google Calendar's auto-injected read-only task warning boilerplate
+    const cleanedDesc = rawDesc
+      .replace(
+        /Changes made to the title,\s*description,?\s+or attachments will not be saved\.?\s*To make edits,\s*please go to:\s*(?:<a\b[^>]*>)?https?:\/\/tasks\.google\.com\/task\/[A-Za-z0-9_-]+[^\s<]*(?:<\/a>)?/gi,
+        ''
+      )
+      .replace(/^(?:\s|<br\s*\/?>)+|(?:\s|<br\s*\/?>)+$/gi, '')
+      .trim();
+
+    return { taskId, taskUrl, cleanedDesc };
+  }
+
   _filteredEvents() {
     return this.events.filter((ev) => {
       if (ev._calendarId && this.hiddenCalendars.has(ev._calendarId)) return false;
@@ -672,7 +700,8 @@ export class CalendarWidget {
       }
       if (this.filterText) {
         const lbl = this._eventLabel(ev);
-        const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''} ${ev._calendarName || ''} ${
+        const { cleanedDesc } = this._extractLinkedTaskInfo(ev);
+        const hay = `${ev.summary || ''} ${ev.location || ''} ${cleanedDesc} ${ev._calendarName || ''} ${
           lbl?.name || ''
         }`.toLowerCase();
         if (!hay.includes(this.filterText)) return false;
@@ -1144,13 +1173,25 @@ export class CalendarWidget {
   }
 
   _openEventDetail(ev) {
-    this._activeDetailTask = null;
+    const { taskId, taskUrl, cleanedDesc } = this._extractLinkedTaskInfo(ev);
+    const linkedTask = taskId ? this.findTaskById?.(taskId, ev) || null : null;
+
+    this._activeDetailTask = linkedTask;
     this._activeDetailEvent = ev;
     const modal = document.getElementById('event-detail-modal');
     const color = this._eventColor(ev);
-    document.getElementById('detail-title').textContent = ev.summary || '(Untitled event)';
+    document.getElementById('detail-title').textContent = ev.summary || linkedTask?.title || '(Untitled event)';
     document.getElementById('detail-color-dot').style.background = color;
-    document.getElementById('detail-complete-task-btn')?.classList.add('hidden');
+
+    const completeBtn = document.getElementById('detail-complete-task-btn');
+    if (completeBtn) {
+      if (linkedTask) {
+        completeBtn.textContent = linkedTask.status === 'completed' ? 'Mark incomplete' : 'Mark completed';
+        completeBtn.classList.remove('hidden');
+      } else {
+        completeBtn.classList.add('hidden');
+      }
+    }
 
     const calBadge = document.getElementById('detail-calendar-badge');
     if (calBadge) {
@@ -1196,7 +1237,7 @@ export class CalendarWidget {
     }
 
     const descEl = document.getElementById('detail-description');
-    const desc = (ev.description || '').trim();
+    const desc = (linkedTask?.notes || '').trim() || cleanedDesc;
     if (descEl) {
       if (desc) {
         descEl.textContent = desc;
@@ -1208,7 +1249,7 @@ export class CalendarWidget {
     }
 
     const joinBtn = document.getElementById('detail-join-btn');
-    const meetingUrl = extractMeetingLink(ev);
+    const meetingUrl = extractMeetingLink({ ...ev, description: desc });
     if (meetingUrl) {
       joinBtn.href = meetingUrl;
       joinBtn.classList.remove('hidden');
@@ -1217,15 +1258,37 @@ export class CalendarWidget {
     }
 
     const gcalBtn = document.getElementById('detail-gcal-link');
-    const gcalUrl = safeUrl(ev.htmlLink);
-    if (gcalUrl) {
-      gcalBtn.href = gcalUrl;
-      gcalBtn.textContent = 'Open in Google Calendar';
+    const linkTarget = taskUrl ? safeUrl(linkedTask?.webViewLink || taskUrl) : safeUrl(ev.htmlLink);
+    if (gcalBtn && linkTarget) {
+      gcalBtn.href = linkTarget;
+      gcalBtn.textContent = taskUrl ? 'Open in Google Tasks' : 'Open in Google Calendar';
       gcalBtn.classList.remove('hidden');
     } else {
-      gcalBtn.classList.add('hidden');
+      gcalBtn?.classList.add('hidden');
     }
 
     modal?.classList.remove('hidden');
+
+    // If this calendar event is a Google Tasks shadow event whose task wasn't in the active list yet,
+    // resolve the real Google Task across all task lists so its notes & completion controls appear cleanly.
+    if (taskId && !linkedTask && this.resolveTaskById) {
+      this.resolveTaskById(taskId, ev).then((resolved) => {
+        if (!resolved || this._activeDetailEvent !== ev || modal?.classList.contains('hidden')) return;
+        this._activeDetailTask = resolved;
+        const resolvedNotes = (resolved.notes || '').trim() || cleanedDesc;
+        if (descEl && resolvedNotes) {
+          descEl.textContent = resolvedNotes;
+          descEl.classList.remove('hidden');
+        }
+        if (completeBtn) {
+          completeBtn.textContent = resolved.status === 'completed' ? 'Mark incomplete' : 'Mark completed';
+          completeBtn.classList.remove('hidden');
+        }
+        if (gcalBtn && resolved.webViewLink) {
+          const safeLink = safeUrl(resolved.webViewLink);
+          if (safeLink) gcalBtn.href = safeLink;
+        }
+      });
+    }
   }
 }
