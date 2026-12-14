@@ -6,9 +6,10 @@ const LOCAL_NOTES_KEY = 'daily_hub_local_keep_notes_v2';
 const KEEP_TAB_KEY = 'daily_hub_keep_tab_v3';
 
 export class KeepWidget {
-  constructor({ getClientId, openSettings }) {
+  constructor({ getClientId, openSettings, openKeepSetup }) {
     this.getClientId = getClientId;
     this.openSettings = openSettings;
+    this.openKeepSetup = openKeepSetup || openSettings;
 
     this.activeTab = loadJSON(KEEP_TAB_KEY, 'local'); // 'local' | 'extension'
     this.extNotes = [];
@@ -46,14 +47,12 @@ export class KeepWidget {
     });
 
     document.getElementById('keep-sync-btn')?.addEventListener('click', async () => {
-      if (this.activeTab === 'api') {
-        await this.fetchViaKeepApi();
-      } else if (this.activeTab === 'extension') {
+      if (this.activeTab === 'extension') {
         if (extensionBridge.connected) {
           showToast('Syncing Google Keep in background…');
           extensionBridge.syncKeep({ background: true });
         } else {
-          showToast('Load daily-dashboard/extension in Chrome for background Keep sync.');
+          this.openKeepSetup?.();
         }
       } else {
         this.render();
@@ -64,15 +63,13 @@ export class KeepWidget {
       const btn = e.target.closest('button[data-keep-action]');
       if (!btn) return;
       const action = btn.dataset.keepAction;
-      if (action === 'connect-api') {
-        await this.connectKeepApi();
-      } else if (action === 'switch-extension') {
+      if (action === 'switch-extension') {
         this.setActiveTab('extension');
       } else if (action === 'sync-extension') {
         extensionBridge.syncKeep({ background: true });
         showToast('Fetching Keep notes in background…');
-      } else if (action === 'open-settings') {
-        this.openSettings?.();
+      } else if (action === 'open-keep-setup' || action === 'open-settings') {
+        this.openKeepSetup?.();
       }
     });
 
@@ -423,8 +420,8 @@ export class KeepWidget {
       }
     } else {
       this.bannerEl.innerHTML = `
-        <span>Load <code>daily-dashboard/extension</code> in Chrome to fetch Keep in background with no tab open</span>
-        <button class="btn btn-subtle btn-xs" data-keep-action="open-settings">Setup</button>
+        <span>Keep Sync extension isn’t installed yet (syncs in background with no Keep tab open).</span>
+        <button class="btn btn-primary btn-xs" data-keep-action="open-keep-setup">Setup</button>
       `;
     }
   }

@@ -10,20 +10,22 @@ import {
 } from '../utils.js';
 
 const CAL_VIEW_KEY = 'daily_hub_cal_view_v2';
+const CAL_HIDDEN_KEY = 'daily_hub_hidden_calendars_v1';
 const HOUR_HEIGHT = 52;
 
+// Official Google Calendar event colorId palette
 const GOOGLE_COLOR_MAP = {
   '1': '#7986cb',
-  '2': '#10b981',
-  '3': '#a855f7',
-  '4': '#f472b6',
-  '5': '#f59e0b',
-  '6': '#f97316',
-  '7': '#38bdf8',
-  '8': '#64748b',
-  '9': '#6366f1',
-  '10': '#059669',
-  '11': '#f43f5e',
+  '2': '#33b679',
+  '3': '#8e24aa',
+  '4': '#e67c73',
+  '5': '#f6bf26',
+  '6': '#f4511e',
+  '7': '#039be5',
+  '8': '#616161',
+  '9': '#3f51b5',
+  '10': '#0b8043',
+  '11': '#d50000',
 };
 
 function toYmd(date) {
@@ -35,7 +37,7 @@ function toYmd(date) {
 
 function startOfWeekMonday(date) {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = d.getDay(); // 0=Sun..6=Sat
+  const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diff);
   return d;
@@ -54,6 +56,8 @@ export class CalendarWidget {
     this.onRequestCreate = onRequestCreate;
 
     this.view = loadJSON(CAL_VIEW_KEY, 'week'); // 'day' | 'week' | 'month' | 'schedule'
+    this.hiddenCalendars = new Set(loadJSON(CAL_HIDDEN_KEY, []));
+    this.calendars = [];
     this.anchorDate = new Date();
     this.showTasks = true;
     this.filterText = '';
@@ -65,6 +69,10 @@ export class CalendarWidget {
     this.viewport = document.getElementById('calendar-viewport');
     this.periodLabel = document.getElementById('cal-period-label');
     this.viewSwitcher = document.getElementById('cal-view-switcher');
+    this.calBtn = document.getElementById('cal-calendars-btn');
+    this.calMenu = document.getElementById('cal-calendars-menu');
+    this.calListEl = document.getElementById('cal-calendars-list');
+    this.calDotsEl = document.getElementById('cal-dots-preview');
 
     this._bindControls();
     this._bindDetailModal();
@@ -77,13 +85,8 @@ export class CalendarWidget {
       this._onRangeChanged();
     });
 
-    document.getElementById('cal-prev-btn')?.addEventListener('click', () => {
-      this._shiftPeriod(-1);
-    });
-
-    document.getElementById('cal-next-btn')?.addEventListener('click', () => {
-      this._shiftPeriod(1);
-    });
+    document.getElementById('cal-prev-btn')?.addEventListener('click', () => this._shiftPeriod(-1));
+    document.getElementById('cal-next-btn')?.addEventListener('click', () => this._shiftPeriod(1));
 
     this.viewSwitcher?.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-view]');
@@ -100,19 +103,45 @@ export class CalendarWidget {
       this.render();
     });
 
+    // Calendars (labels) dropdown
+    this.calBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = !this.calMenu.classList.contains('hidden');
+      this.calMenu.classList.toggle('hidden', open);
+      this.calBtn.setAttribute('aria-expanded', String(!open));
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.cal-dropdown-wrap')) {
+        this.calMenu?.classList.add('hidden');
+        this.calBtn?.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    this.calListEl?.addEventListener('change', async (e) => {
+      const cb = e.target.closest('input[data-cal-id]');
+      if (!cb) return;
+      const calId = cb.dataset.calId;
+      if (cb.checked) this.hiddenCalendars.delete(calId);
+      else this.hiddenCalendars.add(calId);
+      saveJSON(CAL_HIDDEN_KEY, Array.from(this.hiddenCalendars));
+      this._renderCalendarsDropdown();
+      if (googleAuth.isSignedIn()) {
+        await this._fetchLiveRange();
+      } else {
+        this.render();
+      }
+    });
+
     // Delegated clicks inside calendar grid
     this.viewport?.addEventListener('click', (e) => {
-      // 1. Click a task pill on calendar -> toggle completion
-      const taskPill = e.target.closest('[data-cal-task-id]');
-      if (taskPill) {
+      const taskEl = e.target.closest('[data-cal-task-id]');
+      if (taskEl) {
         e.stopPropagation();
-        const id = taskPill.dataset.calTaskId;
-        const done = taskPill.dataset.completed === 'true';
-        this.onToggleTask?.(id, !done);
+        this.onToggleTask?.(taskEl.dataset.calTaskId, taskEl.dataset.completed !== 'true');
         return;
       }
 
-      // 2. Click an event block or pill -> open detail modal
       const evEl = e.target.closest('[data-event-id]');
       if (evEl) {
         e.stopPropagation();
@@ -121,7 +150,6 @@ export class CalendarWidget {
         return;
       }
 
-      // 3. Click a day header in week view -> switch to day view for that date
       const dayHead = e.target.closest('[data-jump-day]');
       if (dayHead) {
         const [y, m, d] = dayHead.dataset.jumpDay.split('-').map(Number);
@@ -134,7 +162,6 @@ export class CalendarWidget {
         return;
       }
 
-      // 4. Click an empty hour slot -> create event at that date + hour
       const slot = e.target.closest('[data-slot-date]');
       if (slot) {
         const date = slot.dataset.slotDate;
@@ -145,7 +172,6 @@ export class CalendarWidget {
         return;
       }
 
-      // 5. Click an empty month day cell -> create event on that date
       const monthCell = e.target.closest('[data-month-date]');
       if (monthCell) {
         this.onRequestCreate?.({ type: 'event', date: monthCell.dataset.monthDate });
@@ -156,15 +182,13 @@ export class CalendarWidget {
   _bindDetailModal() {
     const modal = document.getElementById('event-detail-modal');
     const close = () => modal?.classList.add('hidden');
-
     document.getElementById('close-detail-modal')?.addEventListener('click', close);
     modal?.addEventListener('click', (e) => {
       if (e.target === modal) close();
     });
-
     document.getElementById('detail-delete-btn')?.addEventListener('click', async () => {
       if (!this._activeDetailEvent) return;
-      await this.deleteEvent(this._activeDetailEvent.id);
+      await this.deleteEvent(this._activeDetailEvent);
       close();
     });
   }
@@ -177,15 +201,10 @@ export class CalendarWidget {
 
   _shiftPeriod(dir) {
     const a = this.anchorDate;
-    if (this.view === 'day') {
-      this.anchorDate = addDays(a, dir);
-    } else if (this.view === 'week') {
-      this.anchorDate = addDays(a, dir * 7);
-    } else if (this.view === 'month') {
-      this.anchorDate = new Date(a.getFullYear(), a.getMonth() + dir, 1);
-    } else {
-      this.anchorDate = addDays(a, dir * 14);
-    }
+    if (this.view === 'day') this.anchorDate = addDays(a, dir);
+    else if (this.view === 'week') this.anchorDate = addDays(a, dir * 7);
+    else if (this.view === 'month') this.anchorDate = new Date(a.getFullYear(), a.getMonth() + dir, 1);
+    else this.anchorDate = addDays(a, dir * 14);
     this._onRangeChanged();
   }
 
@@ -202,28 +221,67 @@ export class CalendarWidget {
     this.render();
   }
 
+  getWritableCalendars() {
+    return this.calendars.filter((c) => !c.accessRole || c.accessRole === 'owner' || c.accessRole === 'writer');
+  }
+
+  _renderCalendarsDropdown() {
+    if (this.calDotsEl) {
+      const visibleCals = this.calendars.filter((c) => !this.hiddenCalendars.has(c.id)).slice(0, 4);
+      this.calDotsEl.innerHTML = visibleCals
+        .map((c) => `<i style="background:${escapeHtml(c.backgroundColor || '#039be5')}"></i>`)
+        .join('');
+    }
+    if (this.calListEl) {
+      if (!this.calendars.length) {
+        this.calListEl.innerHTML = '<div class="empty-state">No calendars</div>';
+      } else {
+        this.calListEl.innerHTML = this.calendars
+          .map((c) => {
+            const checked = !this.hiddenCalendars.has(c.id);
+            return `
+              <label class="cal-filter-row">
+                <input type="checkbox" data-cal-id="${escapeHtml(c.id)}" ${checked ? 'checked' : ''} />
+                <span class="cal-filter-dot" style="background:${escapeHtml(c.backgroundColor || '#039be5')}"></span>
+                <span class="cal-filter-name">${escapeHtml(c.summary)}</span>
+              </label>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    // Populate calendar picker inside Create Event modal
+    const select = document.getElementById('create-calendar-select');
+    if (select) {
+      const writable = this.getWritableCalendars();
+      const list = writable.length ? writable : [{ id: 'primary', summary: 'Primary' }];
+      select.innerHTML = list
+        .map(
+          (c) =>
+            `<option value="${escapeHtml(c.id)}" ${c.primary ? 'selected' : ''}>${escapeHtml(c.summary)}</option>`
+        )
+        .join('');
+    }
+  }
+
   _visibleBounds() {
     const a = this.anchorDate;
     if (this.view === 'day') {
       const start = new Date(a.getFullYear(), a.getMonth(), a.getDate(), 0, 0, 0);
-      const end = addDays(start, 1);
-      return { start, end };
+      return { start, end: addDays(start, 1) };
     }
     if (this.view === 'week') {
       const start = startOfWeekMonday(a);
-      const end = addDays(start, 7);
-      return { start, end };
+      return { start, end: addDays(start, 7) };
     }
     if (this.view === 'month') {
       const firstOfMonth = new Date(a.getFullYear(), a.getMonth(), 1);
       const start = startOfWeekMonday(firstOfMonth);
-      const end = addDays(start, 42);
-      return { start, end };
+      return { start, end: addDays(start, 42) };
     }
-    // schedule: 30 days from anchor
     const start = new Date(a.getFullYear(), a.getMonth(), a.getDate(), 0, 0, 0);
-    const end = addDays(start, 30);
-    return { start, end };
+    return { start, end: addDays(start, 30) };
   }
 
   async refresh({ demoMode, demoData }) {
@@ -231,22 +289,61 @@ export class CalendarWidget {
     this.demoData = demoData;
 
     if (googleAuth.isSignedIn()) {
+      await this._fetchCalendarList();
       await this._fetchLiveRange();
       return;
     }
 
     if (demoMode && demoData) {
+      this.calendars = demoData.calendars || [
+        { id: 'cal-personal', summary: 'Personal', backgroundColor: '#039be5', primary: true, accessRole: 'owner' },
+        { id: 'cal-work', summary: 'Work', backgroundColor: '#3f51b5', primary: false, accessRole: 'owner' },
+        { id: 'cal-health', summary: 'Life & Health', backgroundColor: '#33b679', primary: false, accessRole: 'owner' },
+      ];
+      this._renderCalendarsDropdown();
       this.events = demoData.calendar;
       this.render();
       return;
     }
 
+    this.calendars = [];
     this.events = [];
+    this._renderCalendarsDropdown();
     this.render();
+  }
+
+  async _fetchCalendarList() {
+    try {
+      const res = await googleAuth.fetchJson(
+        'https://www.googleapis.com/calendar/v3/users/me/calendarList?showHidden=false'
+      );
+      const items = (res.items || []).map((c) => ({
+        id: c.id,
+        summary: c.summaryOverride || c.summary || 'Calendar',
+        backgroundColor: c.backgroundColor || '#039be5',
+        primary: Boolean(c.primary),
+        selected: c.selected !== false,
+        accessRole: c.accessRole,
+      }));
+      // Put primary first, then alphabetical
+      items.sort((a, b) => (a.primary !== b.primary ? (a.primary ? -1 : 1) : a.summary.localeCompare(b.summary)));
+      this.calendars = items;
+    } catch {
+      // Fallback if calendarList scope wasn't granted yet
+      this.calendars = [{ id: 'primary', summary: 'Primary', backgroundColor: '#039be5', primary: true, accessRole: 'owner' }];
+    }
+    this._renderCalendarsDropdown();
   }
 
   async _fetchLiveRange() {
     const { start, end } = this._visibleBounds();
+    const activeCals = this.calendars.filter((c) => !this.hiddenCalendars.has(c.id));
+    if (!activeCals.length) {
+      this.events = [];
+      this.render();
+      return;
+    }
+
     try {
       const params = new URLSearchParams({
         timeMin: start.toISOString(),
@@ -255,17 +352,37 @@ export class CalendarWidget {
         orderBy: 'startTime',
         maxResults: '250',
       });
-      const res = await googleAuth.fetchJson(
-        `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`
+
+      const batches = await Promise.all(
+        activeCals.map(async (cal) => {
+          try {
+            const res = await googleAuth.fetchJson(
+              `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?${params}`
+            );
+            return (res.items || [])
+              .filter((ev) => ev.status !== 'cancelled')
+              .map((ev) => ({
+                ...ev,
+                _calendarId: cal.id,
+                _calendarName: cal.summary,
+                _calendarColor: cal.backgroundColor,
+              }));
+          } catch {
+            return [];
+          }
+        })
       );
-      this.events = (res.items || []).filter((ev) => ev.status !== 'cancelled');
+
+      this.events = batches.flat();
     } catch (err) {
       showToast(`Calendar sync error: ${err.message}`);
     }
     this.render();
   }
 
-  async createEvent({ title, date, allDay, startTime, endTime, location, description, colorHex, colorId }) {
+  async createEvent({ title, date, allDay, startTime, endTime, location, description, colorHex, colorId, calendarId }) {
+    const targetCalId = calendarId || 'primary';
+    const calObj = this.calendars.find((c) => c.id === targetCalId);
     const resource = {
       summary: title,
       location: location || undefined,
@@ -280,9 +397,7 @@ export class CalendarWidget {
     } else {
       const startDt = new Date(`${date}T${startTime || '09:00'}:00`);
       let endDt = new Date(`${date}T${endTime || '10:00'}:00`);
-      if (endDt <= startDt) {
-        endDt = new Date(startDt.getTime() + 60 * 60000);
-      }
+      if (endDt <= startDt) endDt = new Date(startDt.getTime() + 60 * 60000);
       resource.start = { dateTime: startDt.toISOString() };
       resource.end = { dateTime: endDt.toISOString() };
     }
@@ -290,13 +405,18 @@ export class CalendarWidget {
     if (googleAuth.isSignedIn()) {
       try {
         const created = await googleAuth.fetchJson(
-          'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalId)}/events`,
           {
             method: 'POST',
             body: JSON.stringify(resource),
           }
         );
-        this.events.push(created);
+        this.events.push({
+          ...created,
+          _calendarId: targetCalId,
+          _calendarName: calObj?.summary || 'Primary',
+          _calendarColor: calObj?.backgroundColor || '#039be5',
+        });
         this.render();
         showToast('Event added to Google Calendar');
       } catch (err) {
@@ -306,27 +426,32 @@ export class CalendarWidget {
     }
 
     if (this.demoMode) {
-      const localEv = {
+      this.events.push({
         ...resource,
         id: `demo-ev-${Date.now()}`,
-        colorHex: colorHex || '#38bdf8',
-      };
-      this.events.push(localEv);
+        _calendarId: targetCalId,
+        _calendarName: calObj?.summary || 'Personal',
+        _calendarColor: calObj?.backgroundColor || '#039be5',
+        colorHex: colorHex || undefined,
+      });
       this.render();
       showToast('Event added (Demo Mode)');
     } else {
-      showToast('Sign in with Google or enable Demo Mode to add events.');
+      showToast('Sign in with Google to add events.');
     }
   }
 
-  async deleteEvent(eventId) {
-    const idx = this.events.findIndex((e) => e.id === eventId);
+  async deleteEvent(ev) {
+    const idx = this.events.findIndex((e) => e.id === ev.id);
     if (idx === -1) return;
 
     if (googleAuth.isSignedIn()) {
       try {
+        const calId = ev._calendarId || 'primary';
         await googleAuth.fetchJson(
-          `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+          `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(
+            ev.id
+          )}`,
           { method: 'DELETE' }
         );
         this.events.splice(idx, 1);
@@ -344,7 +469,11 @@ export class CalendarWidget {
   }
 
   _eventColor(ev) {
-    return ev.colorHex || GOOGLE_COLOR_MAP[ev.colorId] || '#3b82f6';
+    if (ev.colorHex) return ev.colorHex;
+    if (ev.colorId && GOOGLE_COLOR_MAP[ev.colorId]) return GOOGLE_COLOR_MAP[ev.colorId];
+    if (ev._calendarColor) return ev._calendarColor;
+    const cal = this.calendars.find((c) => c.id === ev._calendarId);
+    return cal?.backgroundColor || '#039be5';
   }
 
   _isAllDay(ev) {
@@ -358,22 +487,22 @@ export class CalendarWidget {
   }
 
   _filteredEvents() {
-    if (!this.filterText) return this.events;
     return this.events.filter((ev) => {
-      const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''}`.toLowerCase();
-      return hay.includes(this.filterText);
+      if (ev._calendarId && this.hiddenCalendars.has(ev._calendarId)) return false;
+      if (this.filterText) {
+        const hay = `${ev.summary || ''} ${ev.location || ''} ${ev.description || ''} ${ev._calendarName || ''}`.toLowerCase();
+        if (!hay.includes(this.filterText)) return false;
+      }
+      return true;
     });
   }
 
   _tasksByDateMap() {
     const map = new Map();
     if (!this.showTasks || !this.getTasks) return map;
-    const tasks = this.getTasks() || [];
-    for (const t of tasks) {
+    for (const t of this.getTasks() || []) {
       if (!t.due) continue;
-      if (this.filterText && !`${t.title || ''} ${t.notes || ''}`.toLowerCase().includes(this.filterText)) {
-        continue;
-      }
+      if (this.filterText && !`${t.title || ''} ${t.notes || ''}`.toLowerCase().includes(this.filterText)) continue;
       const ymd = t.due.slice(0, 10);
       if (!map.has(ymd)) map.set(ymd, []);
       map.get(ymd).push(t);
@@ -411,8 +540,7 @@ export class CalendarWidget {
       this._renderTimeGrid([new Date(this.anchorDate.getFullYear(), this.anchorDate.getMonth(), this.anchorDate.getDate())]);
     } else if (this.view === 'week') {
       const mon = startOfWeekMonday(this.anchorDate);
-      const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i));
-      this._renderTimeGrid(days);
+      this._renderTimeGrid(Array.from({ length: 7 }, (_, i) => addDays(mon, i)));
     } else if (this.view === 'month') {
       this._renderMonthGrid();
     } else {
@@ -426,57 +554,55 @@ export class CalendarWidget {
     const tasksByDate = this._tasksByDateMap();
     const colTemplate = `56px repeat(${days.length}, minmax(0, 1fr))`;
 
-    // 1. Header row (Mon 14, Tue 15, ...)
     const headerCells = days
       .map((d) => {
         const ymd = toYmd(d);
         const isToday = ymd === todayYmd;
-        const dow = d.toLocaleDateString([], { weekday: 'short' });
         return `
           <div class="timegrid-day-head ${isToday ? 'is-today' : ''}" data-jump-day="${ymd}" title="Open Day view">
-            <div class="day-dow">${escapeHtml(dow)}</div>
+            <div class="day-dow">${escapeHtml(d.toLocaleDateString([], { weekday: 'short' }))}</div>
             <div class="day-num">${d.getDate()}</div>
           </div>
         `;
       })
       .join('');
 
-    // 2. All-day events + due tasks row
+    // All-day events + All-day tasks (tasks WITHOUT a specific time)
     const alldayCells = days
       .map((d) => {
         const ymd = toYmd(d);
         const allDayEvs = events.filter((ev) => this._isAllDay(ev) && this._eventDateYmd(ev) === ymd);
-        const dayTasks = tasksByDate.get(ymd) || [];
+        const allDayTasks = (tasksByDate.get(ymd) || []).filter((t) => !t.dueTime);
+
         const evPills = allDayEvs
           .map(
             (ev) =>
               `<div class="cal-pill" data-event-id="${escapeHtml(ev.id)}" style="background:${escapeHtml(
                 this._eventColor(ev)
-              )}">${escapeHtml(ev.summary || '(Untitled)')}</div>`
+              )}" title="${escapeHtml(ev._calendarName || '')}">${escapeHtml(ev.summary || '(Untitled)')}</div>`
           )
           .join('');
-        const taskPills = dayTasks
+
+        const taskPills = allDayTasks
           .map((t) => {
             const done = t.status === 'completed';
             return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
               t.id
             )}" data-completed="${done}" title="Click to toggle task">
-              <span>${done ? '✓' : '○'}</span>
-              <span>${escapeHtml(t.title)}</span>
+              <span>${done ? '✓' : '○'}</span><span>${escapeHtml(t.title)}</span>
             </div>`;
           })
           .join('');
+
         return `<div class="allday-cell" data-month-date="${ymd}">${evPills}${taskPills}</div>`;
       })
       .join('');
 
-    // 3. Time gutter labels (00:00 - 23:00)
     const hoursHtml = Array.from({ length: 24 }, (_, h) => {
       const label = h === 0 ? '' : `${String(h).padStart(2, '0')}:00`;
       return `<div class="time-label">${label}</div>`;
     }).join('');
 
-    // 4. Day columns with clickable hourly slots + positioned timed events + live red now line
     const now = new Date();
     const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
@@ -485,7 +611,10 @@ export class CalendarWidget {
         const ymd = toYmd(d);
         const slots = Array.from(
           { length: 24 },
-          (_, h) => `<div class="hour-slot" data-slot-date="${ymd}" data-slot-hour="${h}" title="Click to add event at ${String(h).padStart(2, '0')}:00"></div>`
+          (_, h) =>
+            `<div class="hour-slot" data-slot-date="${ymd}" data-slot-hour="${h}" title="Click to add event or task at ${String(
+              h
+            ).padStart(2, '0')}:00"></div>`
         ).join('');
 
         const timed = events
@@ -510,6 +639,7 @@ export class CalendarWidget {
                 class="cal-event-block"
                 data-event-id="${escapeHtml(ev.id)}"
                 style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 2px);width:calc(${widthPct}% - 4px);background:${escapeHtml(color)}"
+                title="${escapeHtml(ev._calendarName ? `${ev.summary} (${ev._calendarName})` : ev.summary || '')}"
               >
                 <div class="cal-event-block-title">${escapeHtml(ev.summary || '(Untitled)')}</div>
                 ${heightPx >= 34 ? `<div class="cal-event-block-time">${escapeHtml(formatTime(s))} – ${escapeHtml(formatTime(e))}</div>` : ''}
@@ -518,12 +648,33 @@ export class CalendarWidget {
           })
           .join('');
 
-        const nowLine =
-          ymd === todayYmd
-            ? `<div class="now-line" style="top:${(nowMinutes / 60) * HOUR_HEIGHT}px"></div>`
-            : '';
+        // Timed tasks placed directly at their scheduled time on the hourly grid
+        const timedTasks = (tasksByDate.get(ymd) || []).filter((t) => Boolean(t.dueTime));
+        const taskBlocks = timedTasks
+          .map((t) => {
+            const [hh, mm] = t.dueTime.split(':').map(Number);
+            const startMin = (hh || 0) * 60 + (mm || 0);
+            const topPx = (startMin / 60) * HOUR_HEIGHT;
+            const done = t.status === 'completed';
+            return `
+              <div
+                class="cal-task-block ${done ? 'completed' : ''}"
+                data-cal-task-id="${escapeHtml(t.id)}"
+                data-completed="${done}"
+                style="top:${topPx}px;height:24px"
+                title="Task at ${escapeHtml(t.dueTime)} — click to toggle"
+              >
+                <span>${done ? '✓' : '○'}</span>
+                <span>${escapeHtml(t.dueTime)} ${escapeHtml(t.title)}</span>
+              </div>
+            `;
+          })
+          .join('');
 
-        return `<div class="day-col">${slots}${blocks}${nowLine}</div>`;
+        const nowLine =
+          ymd === todayYmd ? `<div class="now-line" style="top:${(nowMinutes / 60) * HOUR_HEIGHT}px"></div>` : '';
+
+        return `<div class="day-col">${slots}${blocks}${taskBlocks}${nowLine}</div>`;
       })
       .join('');
 
@@ -546,7 +697,6 @@ export class CalendarWidget {
       </div>
     `;
 
-    // Preserve scroll position on updates, or start around 08:00 on fresh view load
     const scrollEl = document.getElementById('cal-timegrid-scroll');
     if (scrollEl) {
       if (this.didInitialScroll && prevScroll !== null) {
@@ -574,9 +724,7 @@ export class CalendarWidget {
       active.push(entry);
       placed.push(entry);
       const maxCol = Math.max(...active.map((a) => a.col)) + 1;
-      for (const a of active) {
-        a.totalCols = Math.max(a.totalCols, maxCol);
-      }
+      for (const a of active) a.totalCols = Math.max(a.totalCols, maxCol);
     }
     return placed;
   }
@@ -589,9 +737,7 @@ export class CalendarWidget {
     const events = this._filteredEvents();
     const tasksByDate = this._tasksByDateMap();
 
-    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-      .map((w) => `<div>${w}</div>`)
-      .join('');
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((w) => `<div>${w}</div>`).join('');
 
     const cells = Array.from({ length: 42 }, (_, i) => {
       const d = addDays(gridStart, i);
@@ -619,16 +765,16 @@ export class CalendarWidget {
           }
           const t = item.t;
           const done = t.status === 'completed';
+          const prefix = t.dueTime ? `${t.dueTime} ` : '';
           return `<div class="cal-pill task-pill ${done ? 'completed' : ''}" data-cal-task-id="${escapeHtml(
             t.id
           )}" data-completed="${done}">
-            <span>${done ? '✓' : '○'}</span><span>${escapeHtml(t.title)}</span>
+            <span>${done ? '✓' : '○'}</span><span>${escapeHtml(prefix + t.title)}</span>
           </div>`;
         })
         .join('');
 
-      const extra =
-        combined.length > maxShow ? `<div class="month-more">+${combined.length - maxShow} more</div>` : '';
+      const extra = combined.length > maxShow ? `<div class="month-more">+${combined.length - maxShow} more</div>` : '';
 
       return `
         <div class="month-cell ${otherMonth ? 'other-month' : ''} ${isToday ? 'is-today' : ''}" data-month-date="${ymd}">
@@ -691,7 +837,7 @@ export class CalendarWidget {
                 <span class="schedule-dot" style="background:${escapeHtml(this._eventColor(ev))}"></span>
                 <span class="schedule-time">${escapeHtml(timeTxt)}</span>
                 <span class="schedule-title">${escapeHtml(ev.summary || '(Untitled)')}</span>
-                ${ev.location ? `<span class="muted tiny">${escapeHtml(ev.location)}</span>` : ''}
+                ${ev._calendarName ? `<span class="muted tiny">${escapeHtml(ev._calendarName)}</span>` : ''}
               </div>
             `;
           })
@@ -703,7 +849,7 @@ export class CalendarWidget {
             return `
               <div class="schedule-row" data-cal-task-id="${escapeHtml(t.id)}" data-completed="${done}">
                 <span class="schedule-dot" style="background:var(--c-tasks)"></span>
-                <span class="schedule-time">Task</span>
+                <span class="schedule-time">${t.dueTime ? escapeHtml(t.dueTime) : 'Task'}</span>
                 <span class="schedule-title" style="${done ? 'text-decoration:line-through;opacity:0.55' : ''}">${done ? '✓ ' : '○ '}${escapeHtml(t.title)}</span>
               </div>
             `;
@@ -727,8 +873,21 @@ export class CalendarWidget {
   _openEventDetail(ev) {
     this._activeDetailEvent = ev;
     const modal = document.getElementById('event-detail-modal');
+    const color = this._eventColor(ev);
     document.getElementById('detail-title').textContent = ev.summary || '(Untitled event)';
-    document.getElementById('detail-color-dot').style.background = this._eventColor(ev);
+    document.getElementById('detail-color-dot').style.background = color;
+
+    const calBadge = document.getElementById('detail-calendar-badge');
+    if (calBadge) {
+      if (ev._calendarName) {
+        calBadge.innerHTML = `<span class="cal-filter-dot" style="background:${escapeHtml(color)}"></span><span>${escapeHtml(
+          ev._calendarName
+        )}</span>`;
+        calBadge.classList.remove('hidden');
+      } else {
+        calBadge.classList.add('hidden');
+      }
+    }
 
     const timeEl = document.getElementById('detail-time');
     if (this._isAllDay(ev)) {

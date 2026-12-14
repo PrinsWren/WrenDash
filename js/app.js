@@ -30,7 +30,7 @@ class DailyWorkspaceApp {
     this.collapsed = loadJSON(COLLAPSED_KEY, { mail: false, tasks: false, keep: false, sidebarHidden: false });
     this.demoData = createDemoData();
     this.createType = 'event';
-    this.selectedEventColor = { hex: '#38bdf8', id: '7' };
+    this.selectedEventColor = { hex: '', id: '' };
 
     this.tasksWidget = new TasksWidget({
       onTasksChanged: () => this.calendarWidget?.render(),
@@ -47,6 +47,7 @@ class DailyWorkspaceApp {
     this.keepWidget = new KeepWidget({
       getClientId: () => this.getGoogleClientId(),
       openSettings: () => this.openSettingsModal(true),
+      openKeepSetup: () => this.openKeepSetupModal(),
     });
 
     this.spotify = new SpotifyController({
@@ -61,6 +62,7 @@ class DailyWorkspaceApp {
     this._initSearch();
     this._initTopbar();
     this._initCreateModal();
+    this._initKeepSetupModal();
     this._initSettingsModal();
     this._initShortcuts();
 
@@ -71,6 +73,7 @@ class DailyWorkspaceApp {
 
     extensionBridge.subscribe(() => {
       this._updateExtensionStatusBox();
+      this._updateKeepSetupStatus();
     });
 
     this._updateGoogleAuthUi();
@@ -258,9 +261,10 @@ class DailyWorkspaceApp {
     const modal = document.getElementById('create-modal');
     const tabs = document.getElementById('create-type-tabs');
     const eventFields = document.getElementById('create-event-fields');
-    const alldayWrap = document.getElementById('create-allday-wrap');
     const alldayCb = document.getElementById('create-allday');
     const timeRow = document.getElementById('create-time-row');
+    const startLabel = document.getElementById('create-start-label');
+    const endWrap = document.getElementById('create-end-wrap');
     const submitBtn = document.getElementById('submit-create-btn');
     const colorPicker = document.getElementById('create-event-color');
 
@@ -277,7 +281,9 @@ class DailyWorkspaceApp {
         b.classList.toggle('active', b.dataset.createType === this.createType);
       });
       eventFields?.classList.toggle('hidden', !isEvent);
-      alldayWrap?.classList.toggle('hidden', !isEvent);
+      endWrap?.classList.toggle('hidden', !isEvent);
+      if (startLabel) startLabel.textContent = isEvent ? 'Start' : 'Time';
+      timeRow?.classList.toggle('hidden', Boolean(alldayCb?.checked));
       if (submitBtn) submitBtn.textContent = isEvent ? 'Save Event' : 'Save Task';
     };
 
@@ -295,7 +301,7 @@ class DailyWorkspaceApp {
     colorPicker?.addEventListener('click', (e) => {
       const sw = e.target.closest('button[data-color]');
       if (!sw) return;
-      this.selectedEventColor = { hex: sw.dataset.color, id: sw.dataset.colorId };
+      this.selectedEventColor = { hex: sw.dataset.color || '', id: sw.dataset.colorId || '' };
       colorPicker.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s === sw));
     });
 
@@ -315,11 +321,13 @@ class DailyWorkspaceApp {
           endTime: document.getElementById('create-end-time').value,
           location: document.getElementById('create-location').value.trim(),
           description: notes,
-          colorHex: this.selectedEventColor.hex,
-          colorId: this.selectedEventColor.id,
+          calendarId: document.getElementById('create-calendar-select')?.value || 'primary',
+          colorHex: this.selectedEventColor.hex || undefined,
+          colorId: this.selectedEventColor.id || undefined,
         });
       } else {
-        await this.tasksWidget.createTask({ title, due: date, notes });
+        const dueTime = alldayCb.checked ? '' : document.getElementById('create-start-time').value || '';
+        await this.tasksWidget.createTask({ title, due: date, dueTime, notes });
       }
       close();
     });
@@ -327,22 +335,85 @@ class DailyWorkspaceApp {
     this._syncCreateTypeUi = syncTypeUi;
   }
 
-  openCreateModal({ type = 'event', date = todayYmd(), startTime = '09:00', endTime = '10:00' } = {}) {
+  openCreateModal({ type = 'event', date = todayYmd(), startTime = '09:00', endTime = '10:00', allDay = false } = {}) {
     this.createType = type;
-    this._syncCreateTypeUi?.();
 
     const titleInput = document.getElementById('create-title');
     titleInput.value = '';
     document.getElementById('create-date').value = date;
-    document.getElementById('create-allday').checked = false;
-    document.getElementById('create-time-row')?.classList.remove('hidden');
+    const alldayCb = document.getElementById('create-allday');
+    if (alldayCb) alldayCb.checked = Boolean(allDay);
     document.getElementById('create-start-time').value = startTime;
     document.getElementById('create-end-time').value = endTime;
     document.getElementById('create-location').value = '';
     document.getElementById('create-notes').value = '';
 
+    // Reset color override to default calendar color
+    this.selectedEventColor = { hex: '', id: '' };
+    const colorPicker = document.getElementById('create-event-color');
+    colorPicker?.querySelectorAll('.swatch').forEach((s, idx) => s.classList.toggle('active', idx === 0));
+
+    this._syncCreateTypeUi?.();
+
     document.getElementById('create-modal')?.classList.remove('hidden');
     setTimeout(() => titleInput.focus(), 30);
+  }
+
+  _initKeepSetupModal() {
+    const modal = document.getElementById('keep-setup-modal');
+    const close = () => modal?.classList.add('hidden');
+
+    document.getElementById('close-keep-setup-modal')?.addEventListener('click', close);
+    document.getElementById('done-keep-setup-btn')?.addEventListener('click', close);
+    modal?.addEventListener('click', (e) => {
+      if (e.target === modal) close();
+    });
+
+    document.getElementById('copy-chrome-ext-url')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText('chrome://extensions');
+        showToast('Copied chrome://extensions — paste it in your address bar');
+      } catch {
+        showToast('Open chrome://extensions in a new browser tab');
+      }
+    });
+
+    document.getElementById('keep-setup-recheck')?.addEventListener('click', () => {
+      extensionBridge.ping();
+      const box = document.getElementById('keep-setup-live-status');
+      if (box && !extensionBridge.connected) {
+        box.textContent = 'Checking for Keep Sync extension…';
+      }
+      setTimeout(() => {
+        this._updateKeepSetupStatus();
+        if (extensionBridge.connected) {
+          extensionBridge.syncKeep({ background: true });
+          showToast('Keep Sync extension connected — syncing notes!');
+        } else {
+          showToast('Extension not detected yet — load the unzipped folder in chrome://extensions, then refresh.');
+        }
+      }, 450);
+    });
+  }
+
+  openKeepSetupModal() {
+    extensionBridge.ping();
+    this._updateKeepSetupStatus();
+    document.getElementById('keep-setup-modal')?.classList.remove('hidden');
+  }
+
+  _updateKeepSetupStatus() {
+    const box = document.getElementById('keep-setup-live-status');
+    if (!box) return;
+    if (extensionBridge.connected) {
+      box.textContent = `Connected! Keep Sync Extension (v${extensionBridge.version || '1.0'}) is active.`;
+      box.style.borderColor = 'rgba(51, 182, 121, 0.55)';
+      box.style.color = '#81c995';
+    } else {
+      box.textContent = 'Not installed yet — follow the 3 quick steps below (takes ~30 seconds).';
+      box.style.borderColor = '';
+      box.style.color = '';
+    }
   }
 
   _initSettingsModal() {
@@ -444,6 +515,7 @@ class DailyWorkspaceApp {
         document.getElementById('create-modal')?.classList.add('hidden');
         document.getElementById('event-detail-modal')?.classList.add('hidden');
         document.getElementById('compose-modal')?.classList.add('hidden');
+        document.getElementById('keep-setup-modal')?.classList.add('hidden');
         document.getElementById('settings-modal')?.classList.add('hidden');
         if (isTyping) document.activeElement.blur();
         return;

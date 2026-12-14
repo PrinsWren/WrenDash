@@ -21,13 +21,21 @@ export function createDemoData() {
   const curHour = Math.max(8, Math.min(20, now.getHours()));
 
   return {
+    calendars: [
+      { id: 'cal-personal', summary: 'Personal', backgroundColor: '#039be5', primary: true, accessRole: 'owner' },
+      { id: 'cal-work', summary: 'Work', backgroundColor: '#3f51b5', primary: false, accessRole: 'owner' },
+      { id: 'cal-life', summary: 'Life & Health', backgroundColor: '#33b679', primary: false, accessRole: 'owner' },
+    ],
+
     calendar: [
       {
         id: 'demo-ev-allday',
         summary: 'Sprint 14 Launch Week',
         start: { date: dateStrOffset(0) },
         end: { date: dateStrOffset(1) },
-        colorHex: '#10b981',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
         description: 'Key milestone week for launching the Daily Hub dashboard.',
       },
       {
@@ -37,7 +45,9 @@ export function createDemoData() {
         end: { dateTime: isoAt(0, 10, 0) },
         hangoutLink: 'https://meet.google.com/abc-defg-hij',
         location: 'Google Meet',
-        colorHex: '#38bdf8',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
       },
       {
         id: 'demo-ev-2',
@@ -45,7 +55,9 @@ export function createDemoData() {
         start: { dateTime: isoAt(0, 11, 0) },
         end: { dateTime: isoAt(0, 13, 0) },
         location: 'Focus block',
-        colorHex: '#818cf8',
+        _calendarId: 'cal-personal',
+        _calendarName: 'Personal',
+        _calendarColor: '#039be5',
         description: 'Build interactive Day/Week/Month views and Keep notes window.',
       },
       {
@@ -55,7 +67,9 @@ export function createDemoData() {
         end: { dateTime: isoAt(0, curHour, 45) },
         hangoutLink: 'https://meet.google.com/xyz-uvwx-yzq',
         location: 'Google Meet',
-        colorHex: '#38bdf8',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
       },
       {
         id: 'demo-ev-4',
@@ -63,7 +77,9 @@ export function createDemoData() {
         start: { dateTime: isoAt(0, 19, 0) },
         end: { dateTime: isoAt(0, 20, 0) },
         location: 'Local Park',
-        colorHex: '#f59e0b',
+        _calendarId: 'cal-life',
+        _calendarName: 'Life & Health',
+        _calendarColor: '#33b679',
       },
       {
         id: 'demo-ev-5',
@@ -72,7 +88,9 @@ export function createDemoData() {
         end: { dateTime: isoAt(1, 11, 0) },
         hangoutLink: 'https://meet.google.com/plan-week-123',
         location: 'Google Meet',
-        colorHex: '#38bdf8',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
       },
       {
         id: 'demo-ev-6',
@@ -80,7 +98,9 @@ export function createDemoData() {
         start: { dateTime: isoAt(1, 15, 0) },
         end: { dateTime: isoAt(1, 15, 45) },
         location: 'Corner Roasters',
-        colorHex: '#10b981',
+        _calendarId: 'cal-personal',
+        _calendarName: 'Personal',
+        _calendarColor: '#039be5',
       },
       {
         id: 'demo-ev-7',
@@ -88,7 +108,10 @@ export function createDemoData() {
         start: { dateTime: isoAt(2, 14, 0) },
         end: { dateTime: isoAt(2, 15, 0) },
         location: 'Downtown Dental',
-        colorHex: '#f43f5e',
+        _calendarId: 'cal-life',
+        _calendarName: 'Life & Health',
+        _calendarColor: '#33b679',
+        colorId: '11',
       },
       {
         id: 'demo-ev-8',
@@ -96,7 +119,10 @@ export function createDemoData() {
         start: { dateTime: isoAt(3, 11, 0) },
         end: { dateTime: isoAt(3, 12, 30) },
         location: 'Room 4B / Meet',
-        colorHex: '#a855f7',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
+        colorId: '3',
       },
       {
         id: 'demo-ev-9',
@@ -105,14 +131,18 @@ export function createDemoData() {
         end: { dateTime: isoAt(4, 17, 0) },
         hangoutLink: 'https://meet.google.com/demo-retro-99',
         location: 'Google Meet',
-        colorHex: '#38bdf8',
+        _calendarId: 'cal-work',
+        _calendarName: 'Work',
+        _calendarColor: '#3f51b5',
       },
       {
         id: 'demo-ev-prev',
         summary: 'Weekend Grocery Run',
         start: { dateTime: isoAt(-1, 11, 0) },
         end: { dateTime: isoAt(-1, 12, 0) },
-        colorHex: '#f59e0b',
+        _calendarId: 'cal-life',
+        _calendarName: 'Life & Health',
+        _calendarColor: '#33b679',
       },
     ],
 
@@ -132,9 +162,10 @@ export function createDemoData() {
         },
         {
           id: 't2',
-          title: 'Connect Spotify Client ID for live controls',
+          title: 'Send sprint recap email',
           status: 'needsAction',
           due: `${dateStrOffset(0)}T00:00:00.000Z`,
+          dueTime: '14:30',
         },
         {
           id: 't3',
@@ -175,11 +206,32 @@ export function createDemoData() {
         id: 'm1',
         category: 'primary',
         folder: 'inbox',
-        from: 'Sam Rivera',
+        from: 'Sam, me',
         fromEmail: 'sam.rivera@example.com',
-        subject: 'Re: Coffee tomorrow at Corner Roasters?',
+        replyToEmail: 'sam.rivera@example.com',
+        subject: 'Coffee tomorrow at Corner Roasters?',
         snippet: 'Sounds great — see you at 3pm! Bringing the prototype sketches too.',
-        body: 'Hey!\n\nSounds great — see you at Corner Roasters tomorrow at 3:00 PM.\nI will bring the latest prototype sketches and we can walk through the calendar flow together.\n\nBest,\nSam',
+        messageCount: 3,
+        messages: [
+          {
+            from: 'Sam Rivera',
+            date: new Date(Date.now() - 160 * 60000).toISOString(),
+            snippet: 'Hey! Free for a quick coffee tomorrow afternoon?',
+            body: 'Hey!\n\nFree for a quick coffee tomorrow afternoon around 3pm at Corner Roasters?\n\nSam',
+          },
+          {
+            from: 'me',
+            date: new Date(Date.now() - 90 * 60000).toISOString(),
+            snippet: '3pm works great — want to look over the new dashboard layout?',
+            body: '3pm works great — want to look over the new dashboard layout while we grab coffee?',
+          },
+          {
+            from: 'Sam Rivera',
+            date: new Date(Date.now() - 18 * 60000).toISOString(),
+            snippet: 'Sounds great — see you at 3pm! Bringing the prototype sketches too.',
+            body: 'Sounds great — see you at 3:00 PM! Bringing the prototype sketches too.\n\nBest,\nSam',
+          },
+        ],
         date: new Date(Date.now() - 18 * 60000).toISOString(),
         unread: true,
         starred: true,

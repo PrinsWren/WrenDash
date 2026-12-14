@@ -58,13 +58,21 @@ function extractPlainBody(payload) {
   return '';
 }
 
+function parseFromHeader(rawFrom) {
+  const emailMatch = (rawFrom || '').match(/<([^>]+)>/);
+  const email = emailMatch ? emailMatch[1].trim() : (rawFrom || '').trim();
+  const cleanName = (rawFrom || '').replace(/<[^>]+>/g, '').replace(/"/g, '').trim() || email;
+  return { name: cleanName, email };
+}
+
 export class MailWidget {
   constructor() {
     this.folder = 'inbox'; // 'inbox' | 'unread' | 'starred' | 'sent' | 'all'
     this.category = 'primary'; // 'primary' | 'promotions' | 'social' | 'updates'
-    this.messages = [];
+    this.threads = [];
     this.tabUnreadCounts = { primary: 0, promotions: 0, social: 0, updates: 0 };
     this.selectedId = null;
+    this.replyThreadId = null;
     this.filterText = '';
     this.demoMode = true;
     this.demoData = null;
@@ -92,7 +100,7 @@ export class MailWidget {
       });
       this._closeReader();
       if (googleAuth.isSignedIn()) {
-        await this._fetchLiveMessages();
+        await this._fetchLiveThreads();
       } else {
         this.render();
       }
@@ -106,7 +114,7 @@ export class MailWidget {
       this.tabsBar?.classList.toggle('hidden', this.folder !== 'inbox');
       this._closeReader();
       if (googleAuth.isSignedIn()) {
-        await this._fetchLiveMessages();
+        await this._fetchLiveThreads();
       } else {
         this.render();
       }
@@ -124,18 +132,29 @@ export class MailWidget {
     document.getElementById('reader-close-btn')?.addEventListener('click', () => this._closeReader());
 
     document.getElementById('reader-reply-btn')?.addEventListener('click', () => {
-      const msg = this.messages.find((m) => m.id === this.selectedId);
-      if (!msg) return;
-      const subj = /^re:/i.test(msg.subject) ? msg.subject : `Re: ${msg.subject}`;
-      this.openCompose({ to: msg.fromEmail || msg.from, subject: subj });
+      const thread = this.threads.find((t) => t.id === this.selectedId);
+      if (!thread) return;
+      const subj = /^re:/i.test(thread.subject) ? thread.subject : `Re: ${thread.subject}`;
+      this.openCompose({
+        to: thread.replyToEmail || thread.fromEmail || thread.from,
+        subject: subj,
+        threadId: thread.id,
+      });
     });
 
     document.getElementById('reader-archive-btn')?.addEventListener('click', async () => {
       if (!this.selectedId) return;
-      await this._archiveMessage(this.selectedId);
+      await this._archiveThread(this.selectedId);
     });
 
-    // Row actions & opening email in reader
+    // Expand/collapse stacked messages inside conversation reader
+    document.getElementById('reader-body')?.addEventListener('click', (e) => {
+      const head = e.target.closest('.thread-msg-head');
+      if (!head) return;
+      head.closest('.thread-msg')?.classList.toggle('collapsed');
+    });
+
+    // Row actions & opening thread in reader
     this.container?.addEventListener('click', async (e) => {
       const starBtn = e.target.closest('button[data-star]');
       if (starBtn) {
@@ -154,29 +173,32 @@ export class MailWidget {
       const archBtn = e.target.closest('button[data-archive]');
       if (archBtn) {
         e.stopPropagation();
-        await this._archiveMessage(archBtn.dataset.archive);
+        await this._archiveThread(archBtn.dataset.archive);
         return;
       }
 
       const trashBtn = e.target.closest('button[data-trash]');
       if (trashBtn) {
         e.stopPropagation();
-        await this._trashMessage(trashBtn.dataset.trash);
+        await this._trashThread(trashBtn.dataset.trash);
         return;
       }
 
       if (e.target.closest('a')) return;
 
-      const row = e.target.closest('.gmail-row[data-msg-id]');
+      const row = e.target.closest('.gmail-row[data-thread-id]');
       if (row) {
-        await this._openReader(row.dataset.msgId);
+        await this._openReader(row.dataset.threadId);
       }
     });
   }
 
   _bindComposeModal() {
     const modal = document.getElementById('compose-modal');
-    const close = () => modal?.classList.add('hidden');
+    const close = () => {
+      this.replyThreadId = null;
+      modal?.classList.add('hidden');
+    };
     document.getElementById('close-compose-modal')?.addEventListener('click', close);
     document.getElementById('cancel-compose-btn')?.addEventListener('click', close);
     modal?.addEventListener('click', (e) => {
@@ -188,13 +210,16 @@ export class MailWidget {
       const to = document.getElementById('compose-to').value.trim();
       const subject = document.getElementById('compose-subject').value.trim();
       const body = document.getElementById('compose-body').value;
+      const threadId = this.replyThreadId;
       if (!to || !subject) return;
-      await this._sendEmail({ to, subject, body });
+      await this._sendEmail({ to, subject, body, threadId });
       close();
     });
   }
 
-  openCompose({ to = '', subject = '', body = '' } = {}) {
+  openCompose({ to = '', subject = '', body = '', threadId = null } = {}) {
+    this.replyThreadId = threadId;
+    document.getElementById('compose-title').textContent = threadId ? 'Reply' : 'New Message';
     document.getElementById('compose-to').value = to;
     document.getElementById('compose-subject').value = subject;
     document.getElementById('compose-body').value = body;
@@ -204,7 +229,7 @@ export class MailWidget {
     }, 30);
   }
 
-  async _sendEmail({ to, subject, body }) {
+  async _sendEmail({ to, subject, body, threadId = null }) {
     if (googleAuth.isSignedIn()) {
       try {
         const mime = [
@@ -214,11 +239,18 @@ export class MailWidget {
           '',
           body,
         ].join('\r\n');
+        const payload = { raw: encodeBase64Url(mime) };
+        if (threadId) payload.threadId = threadId;
         await googleAuth.fetchJson('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
           method: 'POST',
-          body: JSON.stringify({ raw: encodeBase64Url(mime) }),
+          body: JSON.stringify(payload),
         });
-        showToast('Email sent via Gmail');
+        showToast(threadId ? 'Reply sent in thread' : 'Email sent via Gmail');
+        if (threadId && this.selectedId === threadId) {
+          const t = this.threads.find((item) => item.id === threadId);
+          if (t) t.fullMessages = null;
+          await this._openReader(threadId);
+        }
       } catch (err) {
         showToast(`Send failed: ${err.message}`);
       }
@@ -226,6 +258,21 @@ export class MailWidget {
     }
 
     if (this.demoMode && this.demoData) {
+      if (threadId) {
+        const t = this.threads.find((item) => item.id === threadId);
+        if (t) {
+          t.messages = t.messages || [{ from: t.from, date: t.date, body: t.body || t.snippet }];
+          t.messages.push({ from: 'me', date: new Date().toISOString(), body });
+          t.messageCount = t.messages.length;
+          t.date = new Date().toISOString();
+          t.snippet = body.slice(0, 90);
+          if (!t.from.includes('me')) t.from = `${t.from}, me`;
+          this.render();
+          await this._openReader(threadId);
+          showToast('Reply added to thread (Demo Mode)');
+          return;
+        }
+      }
       this.demoData.mail.unshift({
         id: `demo-sent-${Date.now()}`,
         category: 'primary',
@@ -235,6 +282,7 @@ export class MailWidget {
         subject,
         snippet: body.slice(0, 90),
         body,
+        messageCount: 1,
         date: new Date().toISOString(),
         unread: false,
         starred: false,
@@ -256,23 +304,23 @@ export class MailWidget {
     this.demoData = demoData;
 
     if (googleAuth.isSignedIn()) {
-      await Promise.all([this._fetchLiveMessages(), this._fetchCategoryUnreadCounts()]);
+      await Promise.all([this._fetchLiveThreads(), this._fetchCategoryUnreadCounts()]);
       return;
     }
 
     if (demoMode && demoData) {
-      this.messages = demoData.mail;
+      this.threads = demoData.mail;
       this._recomputeDemoTabCounts();
       this.render();
       return;
     }
 
-    this.messages = [];
+    this.threads = [];
     this.tabUnreadCounts = { primary: 0, promotions: 0, social: 0, updates: 0 };
     this._renderTabBadges();
     this.badge.textContent = '0';
     this.container.innerHTML =
-      '<div class="empty-state">Sign in with Google to load your Gmail inbox (Primary, Promotions, Social, Updates).</div>';
+      '<div class="empty-state">Sign in with Google to load your Gmail threads (Primary, Promotions, Social, Updates).</div>';
   }
 
   _buildGmailQuery() {
@@ -288,8 +336,8 @@ export class MailWidget {
       const results = await Promise.all(
         CATEGORIES.map(async (cat) => {
           const params = new URLSearchParams({ q: `in:inbox is:unread category:${cat}`, maxResults: '25' });
-          const res = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`);
-          return [cat, (res.messages || []).length];
+          const res = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/threads?${params}`);
+          return [cat, (res.threads || []).length];
         })
       );
       for (const [cat, count] of results) {
@@ -301,17 +349,17 @@ export class MailWidget {
     }
   }
 
-  async _fetchLiveMessages() {
+  async _fetchLiveThreads() {
     this.container.innerHTML = '<div class="empty-state">Loading Gmail…</div>';
     try {
       const q = this._buildGmailQuery();
       const params = new URLSearchParams({ maxResults: '20' });
       if (q) params.set('q', q);
 
-      const list = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`);
-      const ids = (list.messages || []).map((m) => m.id);
+      const list = await googleAuth.fetchJson(`https://gmail.googleapis.com/gmail/v1/users/me/threads?${params}`);
+      const ids = (list.threads || []).map((t) => t.id);
       if (!ids.length) {
-        this.messages = [];
+        this.threads = [];
         this.render();
         return;
       }
@@ -319,33 +367,54 @@ export class MailWidget {
       const details = await Promise.all(
         ids.map((id) =>
           googleAuth.fetchJson(
-            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+            `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
               id
             )}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`
           )
         )
       );
 
-      this.messages = details.map((m) => {
-        const headers = m.payload?.headers || [];
-        const getH = (name) => headers.find((h) => h.name.toLowerCase() === name)?.value || '';
-        const rawFrom = getH('from');
-        const emailMatch = rawFrom.match(/<([^>]+)>/);
-        const cleanFrom = rawFrom.replace(/<[^>]+>/g, '').replace(/"/g, '').trim() || rawFrom;
-        const labels = m.labelIds || [];
+      const myEmail = (googleAuth.userEmail || '').toLowerCase();
+
+      this.threads = details.map((t) => {
+        const msgs = t.messages || [];
+        const first = msgs[0] || {};
+        const last = msgs[msgs.length - 1] || first;
+        const getH = (m, name) =>
+          (m.payload?.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+
+        // Build Gmail-style combined participant list (e.g. "Sam, me")
+        const participants = [];
+        let replyToEmail = '';
+        for (const m of msgs) {
+          const parsed = parseFromHeader(getH(m, 'from'));
+          const isMe = myEmail && parsed.email.toLowerCase() === myEmail;
+          const display = isMe ? 'me' : parsed.name.split(/\s+/)[0] || parsed.name;
+          if (!isMe && parsed.email) replyToEmail = parsed.email;
+          const label = msgs.length === 1 ? (isMe ? 'me' : parsed.name) : display;
+          if (!participants.includes(label)) participants.push(label);
+        }
+
+        const firstFrom = parseFromHeader(getH(first, 'from'));
+        const subject = getH(first, 'subject') || getH(last, 'subject') || '(No subject)';
+        const date = getH(last, 'date') || new Date(Number(last.internalDate || Date.now())).toISOString();
+        const unread = msgs.some((m) => (m.labelIds || []).includes('UNREAD'));
+        const starred = msgs.some((m) => (m.labelIds || []).includes('STARRED'));
+
         return {
-          id: m.id,
-          threadId: m.threadId,
+          id: t.id,
           category: this.category,
           folder: this.folder,
-          from: cleanFrom,
-          fromEmail: emailMatch ? emailMatch[1] : cleanFrom,
-          subject: getH('subject') || '(No subject)',
-          snippet: this._decodeEntities(m.snippet || ''),
-          body: null,
-          date: getH('date') || new Date(Number(m.internalDate || Date.now())).toISOString(),
-          unread: labels.includes('UNREAD'),
-          starred: labels.includes('STARRED'),
+          from: participants.slice(0, 3).join(', ') || firstFrom.name,
+          fromEmail: firstFrom.email,
+          replyToEmail: replyToEmail || firstFrom.email,
+          subject,
+          snippet: this._decodeEntities(last.snippet || t.snippet || ''),
+          messageCount: msgs.length,
+          fullMessages: null,
+          date,
+          unread,
+          starred,
         };
       });
 
@@ -363,9 +432,9 @@ export class MailWidget {
 
   _recomputeDemoTabCounts() {
     const counts = { primary: 0, promotions: 0, social: 0, updates: 0 };
-    for (const m of this.messages) {
-      if (m.folder === 'inbox' && m.unread && counts[m.category] !== undefined) {
-        counts[m.category]++;
+    for (const t of this.threads) {
+      if (t.folder === 'inbox' && t.unread && counts[t.category] !== undefined) {
+        counts[t.category]++;
       }
     }
     this.tabUnreadCounts = counts;
@@ -386,35 +455,35 @@ export class MailWidget {
     }
   }
 
-  async _toggleStar(msgId) {
-    const msg = this.messages.find((m) => m.id === msgId);
-    if (!msg) return;
-    msg.starred = !msg.starred;
+  async _toggleStar(threadId) {
+    const t = this.threads.find((item) => item.id === threadId);
+    if (!t) return;
+    t.starred = !t.starred;
     this.render();
 
     if (googleAuth.isSignedIn()) {
       try {
         await googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}/modify`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}/modify`,
           {
             method: 'POST',
-            body: JSON.stringify(msg.starred ? { addLabelIds: ['STARRED'] } : { removeLabelIds: ['STARRED'] }),
+            body: JSON.stringify(t.starred ? { addLabelIds: ['STARRED'] } : { removeLabelIds: ['STARRED'] }),
           }
         );
       } catch (err) {
-        msg.starred = !msg.starred;
+        t.starred = !t.starred;
         this.render();
         showToast(`Star update failed: ${err.message}`);
       }
     }
   }
 
-  async _toggleRead(msgId, forceRead = null) {
-    const msg = this.messages.find((m) => m.id === msgId);
-    if (!msg) return;
-    const nextUnread = forceRead === null ? !msg.unread : !forceRead;
-    if (msg.unread === nextUnread) return;
-    msg.unread = nextUnread;
+  async _toggleRead(threadId, forceRead = null) {
+    const t = this.threads.find((item) => item.id === threadId);
+    if (!t) return;
+    const nextUnread = forceRead === null ? !t.unread : !forceRead;
+    if (t.unread === nextUnread) return;
+    t.unread = nextUnread;
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     else {
       this.tabUnreadCounts[this.category] = Math.max(
@@ -428,33 +497,33 @@ export class MailWidget {
     if (googleAuth.isSignedIn()) {
       try {
         await googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}/modify`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}/modify`,
           {
             method: 'POST',
             body: JSON.stringify(nextUnread ? { addLabelIds: ['UNREAD'] } : { removeLabelIds: ['UNREAD'] }),
           }
         );
       } catch (err) {
-        msg.unread = !nextUnread;
+        t.unread = !nextUnread;
         this.render();
         showToast(`Failed to update read status: ${err.message}`);
       }
     }
   }
 
-  async _archiveMessage(msgId) {
-    const idx = this.messages.findIndex((m) => m.id === msgId);
+  async _archiveThread(threadId) {
+    const idx = this.threads.findIndex((item) => item.id === threadId);
     if (idx === -1) return;
-    const removed = this.messages[idx];
-    this.messages.splice(idx, 1);
-    if (this.selectedId === msgId) this._closeReader();
+    const removed = this.threads[idx];
+    this.threads.splice(idx, 1);
+    if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();
 
     if (googleAuth.isSignedIn()) {
       try {
         await googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}/modify`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}/modify`,
           {
             method: 'POST',
             body: JSON.stringify({ removeLabelIds: ['INBOX'] }),
@@ -462,7 +531,7 @@ export class MailWidget {
         );
         showToast('Conversation archived');
       } catch (err) {
-        this.messages.splice(idx, 0, removed);
+        this.threads.splice(idx, 0, removed);
         this.render();
         showToast(`Archive failed: ${err.message}`);
       }
@@ -471,24 +540,24 @@ export class MailWidget {
     }
   }
 
-  async _trashMessage(msgId) {
-    const idx = this.messages.findIndex((m) => m.id === msgId);
+  async _trashThread(threadId) {
+    const idx = this.threads.findIndex((item) => item.id === threadId);
     if (idx === -1) return;
-    const removed = this.messages[idx];
-    this.messages.splice(idx, 1);
-    if (this.selectedId === msgId) this._closeReader();
+    const removed = this.threads[idx];
+    this.threads.splice(idx, 1);
+    if (this.selectedId === threadId) this._closeReader();
     if (!googleAuth.isSignedIn()) this._recomputeDemoTabCounts();
     this.render();
 
     if (googleAuth.isSignedIn()) {
       try {
         await googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}/trash`,
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}/trash`,
           { method: 'POST' }
         );
-        showToast('Moved to Trash');
+        showToast('Conversation moved to Trash');
       } catch (err) {
-        this.messages.splice(idx, 0, removed);
+        this.threads.splice(idx, 0, removed);
         this.render();
         showToast(`Delete failed: ${err.message}`);
       }
@@ -497,51 +566,86 @@ export class MailWidget {
     }
   }
 
-  async _openReader(msgId) {
-    const msg = this.messages.find((m) => m.id === msgId);
-    if (!msg) return;
-    this.selectedId = msgId;
+  async _openReader(threadId) {
+    const t = this.threads.find((item) => item.id === threadId);
+    if (!t) return;
+    this.selectedId = threadId;
 
     this.workspaceEl?.classList.add('reading');
     this.readerEl?.classList.remove('hidden');
 
-    document.getElementById('reader-subject').textContent = msg.subject;
-    document.getElementById('reader-from').textContent = msg.fromEmail && msg.fromEmail !== msg.from
-      ? `${msg.from} <${msg.fromEmail}>`
-      : msg.from;
-    document.getElementById('reader-date').textContent = new Date(msg.date).toLocaleString([], {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    document.getElementById('reader-subject').textContent = t.subject;
+    document.getElementById('reader-from').textContent = t.from;
+    document.getElementById('reader-date').textContent =
+      t.messageCount > 1 ? `${t.messageCount} messages` : formatRelativeTime(t.date);
     document.getElementById('reader-open-gmail').href =
-      `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(msg.threadId || msg.id)}`;
+      `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(t.id)}`;
 
     const bodyEl = document.getElementById('reader-body');
-    if (msg.body) {
-      bodyEl.textContent = msg.body;
-    } else if (googleAuth.isSignedIn()) {
-      bodyEl.textContent = 'Loading full message…';
-      try {
-        const full = await googleAuth.fetchJson(
-          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(msgId)}?format=full`
-        );
-        const text = extractPlainBody(full.payload) || msg.snippet;
-        msg.body = text;
-        if (this.selectedId === msgId) bodyEl.textContent = text;
-      } catch {
-        bodyEl.textContent = msg.snippet;
+
+    if (googleAuth.isSignedIn()) {
+      if (!t.fullMessages) {
+        bodyEl.innerHTML = '<div class="empty-state">Loading conversation…</div>';
+        try {
+          const full = await googleAuth.fetchJson(
+            `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`
+          );
+          t.fullMessages = (full.messages || []).map((m) => {
+            const getH = (name) =>
+              (m.payload?.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+            const fromParsed = parseFromHeader(getH('from'));
+            return {
+              from: fromParsed.name,
+              date: getH('date') || new Date(Number(m.internalDate || Date.now())).toISOString(),
+              snippet: this._decodeEntities(m.snippet || ''),
+              body: extractPlainBody(m.payload) || this._decodeEntities(m.snippet || ''),
+            };
+          });
+        } catch {
+          t.fullMessages = [{ from: t.from, date: t.date, snippet: t.snippet, body: t.snippet }];
+        }
+      }
+      if (this.selectedId === threadId) {
+        this._renderThreadMessages(bodyEl, t.fullMessages);
       }
     } else {
-      bodyEl.textContent = msg.snippet;
+      const chain = t.messages || [{ from: t.from, date: t.date, snippet: t.snippet, body: t.body || t.snippet }];
+      this._renderThreadMessages(bodyEl, chain);
     }
 
-    if (msg.unread) {
-      await this._toggleRead(msgId, true);
+    if (t.unread) {
+      await this._toggleRead(threadId, true);
     } else {
       this.render();
     }
+  }
+
+  _renderThreadMessages(container, msgs) {
+    if (!msgs || !msgs.length) {
+      container.innerHTML = '<div class="empty-state">Empty conversation.</div>';
+      return;
+    }
+    container.innerHTML = msgs
+      .map((m, idx) => {
+        const isLast = idx === msgs.length - 1;
+        const when = new Date(m.date).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        return `
+          <div class="thread-msg ${isLast ? '' : 'collapsed'}">
+            <div class="thread-msg-head" title="Click to expand or collapse">
+              <strong>${escapeHtml(m.from)}</strong>
+              <span class="muted tiny">${escapeHtml(when)}</span>
+            </div>
+            <div class="thread-msg-snippet">${escapeHtml(m.snippet || (m.body || '').slice(0, 100))}</div>
+            <div class="thread-msg-body">${escapeHtml(m.body || '')}</div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   _closeReader() {
@@ -556,20 +660,20 @@ export class MailWidget {
       this._recomputeDemoTabCounts();
     }
 
-    const visible = this.messages.filter((m) => {
+    const visible = this.threads.filter((t) => {
       if (!googleAuth.isSignedIn()) {
         if (this.folder === 'inbox') {
-          if (m.folder !== 'inbox' || m.category !== this.category) return false;
+          if (t.folder !== 'inbox' || t.category !== this.category) return false;
         } else if (this.folder === 'unread') {
-          if (m.folder !== 'inbox' || !m.unread) return false;
+          if (t.folder !== 'inbox' || !t.unread) return false;
         } else if (this.folder === 'starred') {
-          if (!m.starred) return false;
+          if (!t.starred) return false;
         } else if (this.folder === 'sent') {
-          if (m.folder !== 'sent') return false;
+          if (t.folder !== 'sent') return false;
         }
       }
       if (this.filterText) {
-        const hay = `${m.from} ${m.subject} ${m.snippet}`.toLowerCase();
+        const hay = `${t.from} ${t.subject} ${t.snippet}`.toLowerCase();
         if (!hay.includes(this.filterText)) return false;
       }
       return true;
@@ -578,41 +682,46 @@ export class MailWidget {
     if (!visible.length) {
       this.container.innerHTML = `<div class="empty-state">${
         this.filterText
-          ? 'No matching emails.'
-          : `Your ${this.folder === 'inbox' ? this.category : this.folder} tab is empty.`
+          ? 'No matching conversations.'
+          : `Your ${this.folder === 'inbox' ? this.category : this.folder} view is empty.`
       }</div>`;
       return;
     }
 
     this.container.innerHTML = visible
-      .map((m) => {
-        const gmailUrl = `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(m.threadId || m.id)}`;
+      .map((t) => {
+        const gmailUrl = `https://mail.google.com/mail/u/0/#inbox/${encodeURIComponent(t.id)}`;
+        const countBadge =
+          t.messageCount > 1 ? `<span class="gmail-thread-count">${t.messageCount}</span>` : '';
         return `
-          <div class="gmail-row ${m.unread ? 'unread' : ''} ${m.id === this.selectedId ? 'selected' : ''}" data-msg-id="${escapeHtml(m.id)}">
-            <button type="button" class="gmail-star ${m.starred ? 'starred' : ''}" data-star="${escapeHtml(m.id)}" title="${m.starred ? 'Unstar' : 'Star'}" aria-label="Star email">${m.starred ? '★' : '☆'}</button>
-            <div class="gmail-sender">${escapeHtml(m.from)}</div>
+          <div class="gmail-row ${t.unread ? 'unread' : ''} ${t.id === this.selectedId ? 'selected' : ''}" data-thread-id="${escapeHtml(t.id)}">
+            <button type="button" class="gmail-star ${t.starred ? 'starred' : ''}" data-star="${escapeHtml(t.id)}" title="${t.starred ? 'Unstar' : 'Star'}" aria-label="Star conversation">${t.starred ? '★' : '☆'}</button>
+            <div class="gmail-sender">
+              <span class="gmail-sender-name">${escapeHtml(t.from)}</span>
+              ${countBadge}
+            </div>
             <div class="gmail-line">
-              <span class="gmail-subject">${escapeHtml(m.subject)}</span>
-              <span class="gmail-snippet">– ${escapeHtml(m.snippet)}</span>
+              <span class="gmail-subject">${escapeHtml(t.subject)}</span>
+              <span class="gmail-snippet">– ${escapeHtml(t.snippet)}</span>
             </div>
             <div class="gmail-row-right">
-              <span class="gmail-date">${escapeHtml(formatRelativeTime(m.date))}</span>
+              <span class="gmail-date">${escapeHtml(formatRelativeTime(t.date))}</span>
               <div class="gmail-hover-actions">
-                <button type="button" class="icon-btn-xs" data-archive="${escapeHtml(m.id)}" title="Archive">
+                <button type="button" class="icon-btn-xs" data-archive="${escapeHtml(t.id)}" title="Archive">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="21 8 21 21 3 21 3 8"></polyline>
                     <rect x="1" y="3" width="22" height="5"></rect>
                     <line x1="10" y1="12" x2="14" y2="12"></line>
                   </svg>
                 </button>
-                <button type="button" class="icon-btn-xs" data-trash="${escapeHtml(m.id)}" title="Delete">
+                <button type="button" class="icon-btn-xs" data-trash="${escapeHtml(t.id)}" title="Delete">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="3 6 5 6 21 6"></polyline>
                     <path d="M19 6l-1 14H6L5 6"></path>
                     <path d="M10 11v6M14 11v6"></path>
                   </svg>
                 </button>
-                <button type="button" class="icon-btn-xs" data-toggle-read="${escapeHtml(m.id)}" title="${m.unread ? 'Mark as read' : 'Mark as unread'}">
+                <button type="button" class="icon-btn-xs" data-toggle-read="${escapeHtml(t.id)}" title="${t.unread ? 'Mark as read' : 'Mark as unread'}">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="2" y="4" width="20" height="16" rx="2"></rect>
                     <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>

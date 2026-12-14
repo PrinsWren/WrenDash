@@ -3,28 +3,28 @@
    ========================================================================== */
 
 :root {
-  --bg-page: #0b0f17;
-  --bg-surface: #111827;
-  --bg-surface-2: #161f30;
-  --bg-hover: #1c273d;
-  --bg-input: #0d1320;
-  --border: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.24);
-  --grid-line: rgba(148, 163, 184, 0.10);
+  --bg-page: #131314;
+  --bg-surface: #1b1c1d;
+  --bg-surface-2: #242527;
+  --bg-hover: #2d2e31;
+  --bg-input: #161718;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --grid-line: rgba(255, 255, 255, 0.07);
 
-  --text-primary: #eef2f8;
-  --text-secondary: #9aa8bf;
-  --text-muted: #6c7a93;
+  --text-primary: #ececec;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 
   --accent: #3b82f6;
   --accent-hover: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.16);
-  --danger: #f43f5e;
+  --accent-soft: rgba(59, 130, 246, 0.15);
+  --danger: #ea4335;
 
   --c-calendar: #38bdf8;
-  --c-tasks: #818cf8;
-  --c-mail: #f43f5e;
-  --c-keep: #f59e0b;
+  --c-tasks: #8ab4f8;
+  --c-mail: #f28b82;
+  --c-keep: #fbbc04;
   --c-spotify: #1db954;
 
   --radius-lg: 14px;
@@ -38,20 +38,49 @@
 }
 
 html[data-theme="light"] {
-  --bg-page: #f1f5f9;
+  --bg-page: #f4f4f5;
   --bg-surface: #ffffff;
-  --bg-surface-2: #f8fafc;
-  --bg-hover: #f1f5f9;
-  --bg-input: #f8fafc;
-  --border: rgba(15, 23, 42, 0.10);
-  --border-strong: rgba(15, 23, 42, 0.18);
-  --grid-line: rgba(15, 23, 42, 0.08);
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --bg-surface-2: #f4f4f5;
+  --bg-hover: #e4e4e7;
+  --bg-input: #fafafa;
+  --border: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --grid-line: rgba(0, 0, 0, 0.07);
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+
+/* Sleek, unobtrusive scrollbars everywhere (invisible until hovered) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*:hover {
+  scrollbar-color: rgba(161, 161, 170, 0.28) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.25);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.45);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 
 html, body {
   margin: 0;
@@ -535,8 +564,69 @@ code {
 .cal-nav-left, .cal-nav-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
+
+.cal-dropdown-wrap { position: relative; }
+.cal-menu { width: 230px; }
+.cal-dots-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.cal-dots-preview i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.cal-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.cal-filter-row:hover { background: var(--bg-hover); }
+.cal-filter-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.cal-filter-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Timed task block on Day/Week grid */
+.cal-task-block {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  z-index: 12;
+  background: rgba(138, 180, 248, 0.22);
+  border: 1px solid rgba(138, 180, 248, 0.45);
+  border-left: 3px solid var(--c-tasks);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cal-task-block:hover { background: rgba(138, 180, 248, 0.34); }
+.cal-task-block.completed { opacity: 0.55; text-decoration: line-through; }
 
 .cal-arrows {
   display: inline-flex;
@@ -977,14 +1067,37 @@ code {
 }
 
 /* Tasks Panel Inside */
+.task-add-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--accent-hover);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background var(--transition);
+  flex-shrink: 0;
+}
+.task-add-trigger:hover {
+  background: var(--bg-hover);
+}
+
 .task-add-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 7px 8px;
+  gap: 7px;
+  padding: 8px 9px;
   border-radius: var(--radius-md);
   background: var(--bg-input);
-  border: 1px solid var(--border);
+  border: 1px solid var(--accent);
+  flex-shrink: 0;
 }
 .task-add-form input[type="text"] {
   border: none;
@@ -998,13 +1111,20 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-wrap: wrap;
 }
-.task-add-meta input[type="date"] {
+.task-add-dt, .task-add-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.task-add-meta input[type="date"],
+.task-add-meta input[type="time"] {
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 5px;
   outline: none;
 }
@@ -1214,11 +1334,61 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.gmail-sender-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gmail-thread-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 .gmail-row.unread .gmail-sender {
   font-weight: 700;
   color: var(--text-primary);
 }
+
+/* Stacked thread messages inside Gmail Reader */
+.thread-msg {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.thread-msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  cursor: pointer;
+  font-size: 12.5px;
+  background: var(--bg-surface-2);
+}
+.thread-msg-head:hover { background: var(--bg-hover); }
+.thread-msg-body {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.thread-msg.collapsed .thread-msg-body { display: none; }
+.thread-msg-snippet {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 0 11px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--bg-surface-2);
+}
+.thread-msg:not(.collapsed) .thread-msg-snippet { display: none; }
 
 .gmail-line {
   display: flex;
@@ -1556,6 +1726,7 @@ code {
 .modal-body input[type="text"],
 .modal-body input[type="date"],
 .modal-body input[type="time"],
+.modal-body select.modal-select,
 .modal-body textarea {
   width: 100%;
   background: var(--bg-input);
@@ -1566,6 +1737,36 @@ code {
   font-size: 13px;
   font-family: inherit;
   outline: none;
+}
+
+.detail-cal-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  align-self: flex-start;
+}
+
+.setup-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.setup-steps li { line-height: 1.45; }
+.step-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 .modal-body input:focus, .modal-body textarea:focus { border-color: var(--accent); }
 

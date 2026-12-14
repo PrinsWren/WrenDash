@@ -1,5 +1,7 @@
 import { googleAuth } from '../auth.js';
-import { escapeHtml, showToast } from '../utils.js';
+import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
+
+const TASK_TIMES_KEY = 'daily_hub_task_times_v1';
 
 export class TasksWidget {
   constructor({ onTasksChanged }) {
@@ -7,6 +9,7 @@ export class TasksWidget {
     this.lists = [];
     this.activeListId = null;
     this.tasks = [];
+    this.taskTimes = loadJSON(TASK_TIMES_KEY, {}); // { [taskId]: "14:30" }
     this.showCompleted = false;
     this.filterText = '';
     this.demoMode = false;
@@ -16,15 +19,30 @@ export class TasksWidget {
     this.selectEl = document.getElementById('task-list-select');
     this.badge = document.getElementById('badge-tasks');
     this.metaEl = document.getElementById('tasks-meta');
+    this.addTriggerBtn = document.getElementById('tasks-add-trigger');
     this.form = document.getElementById('add-task-form');
+    this.cancelAddBtn = document.getElementById('cancel-add-task');
     this.input = document.getElementById('add-task-input');
     this.dueInput = document.getElementById('add-task-due');
+    this.timeInput = document.getElementById('add-task-time');
     this.completedCheckbox = document.getElementById('show-completed-tasks');
 
     this._bindControls();
   }
 
   _bindControls() {
+    this.addTriggerBtn?.addEventListener('click', () => {
+      this._showAddForm(true);
+    });
+
+    this.cancelAddBtn?.addEventListener('click', () => {
+      this._showAddForm(false);
+    });
+
+    this.input?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this._showAddForm(false);
+    });
+
     this.selectEl?.addEventListener('change', async () => {
       this.activeListId = this.selectEl.value;
       await this._loadActiveListTasks();
@@ -40,17 +58,35 @@ export class TasksWidget {
       const title = this.input.value.trim();
       if (!title) return;
       const due = this.dueInput?.value || '';
-      this.input.value = '';
-      if (this.dueInput) this.dueInput.value = '';
-      await this.createTask({ title, due });
+      const dueTime = this.timeInput?.value || '';
+      this._showAddForm(false);
+      await this.createTask({ title, due, dueTime });
     });
 
     this.container?.addEventListener('change', async (e) => {
       const checkbox = e.target.closest('input.task-check');
       if (!checkbox) return;
-      const taskId = checkbox.dataset.taskId;
-      await this.toggleTask(taskId, checkbox.checked);
+      await this.toggleTask(checkbox.dataset.taskId, checkbox.checked);
     });
+  }
+
+  _showAddForm(show) {
+    this.form?.classList.toggle('hidden', !show);
+    this.addTriggerBtn?.classList.toggle('hidden', show);
+    if (show) {
+      this.input?.focus();
+    } else {
+      if (this.input) this.input.value = '';
+      if (this.dueInput) this.dueInput.value = '';
+      if (this.timeInput) this.timeInput.value = '';
+    }
+  }
+
+  _hydrateTimes(list) {
+    return list.map((t) => ({
+      ...t,
+      dueTime: t.dueTime || this.taskTimes[t.id] || '',
+    }));
   }
 
   getTasks() {
@@ -133,16 +169,22 @@ export class TasksWidget {
       const res = await googleAuth.fetchJson(
         `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(this.activeListId)}/tasks?${params}`
       );
-      this.tasks = (res.items || []).filter((t) => !t.deleted);
+      this.tasks = this._hydrateTimes((res.items || []).filter((t) => !t.deleted));
     } else if (this.demoMode && this.demoData) {
-      this.tasks = this.demoData.tasksByList[this.activeListId] || [];
+      this.tasks = this._hydrateTimes(this.demoData.tasksByList[this.activeListId] || []);
     }
     this.render();
     this.onTasksChanged?.();
   }
 
-  async createTask({ title, due = '', notes = '' }) {
-    const dueIso = due ? `${due.slice(0, 10)}T00:00:00.000Z` : undefined;
+  async createTask({ title, due = '', dueTime = '', notes = '' }) {
+    // If a time was chosen without a date, default to today
+    let datePart = due;
+    if (dueTime && !datePart) {
+      const d = new Date();
+      datePart = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    const dueIso = datePart ? `${datePart.slice(0, 10)}T00:00:00.000Z` : undefined;
 
     if (googleAuth.isSignedIn() && this.activeListId) {
       try {
@@ -156,10 +198,14 @@ export class TasksWidget {
             body: JSON.stringify(body),
           }
         );
-        this.tasks.unshift(created);
+        if (dueTime && created.id) {
+          this.taskTimes[created.id] = dueTime;
+          saveJSON(TASK_TIMES_KEY, this.taskTimes);
+        }
+        this.tasks.unshift({ ...created, dueTime });
         this.render();
         this.onTasksChanged?.();
-        showToast('Task added to Google Tasks');
+        showToast(dueTime ? `Task scheduled for ${dueTime}` : 'Task added to Google Tasks');
       } catch (err) {
         showToast(`Could not add task: ${err.message}`);
       }
@@ -167,19 +213,25 @@ export class TasksWidget {
     }
 
     if (this.demoMode && this.activeListId) {
+      const id = `demo-task-${Date.now()}`;
+      if (dueTime) {
+        this.taskTimes[id] = dueTime;
+        saveJSON(TASK_TIMES_KEY, this.taskTimes);
+      }
       const newTask = {
-        id: `demo-task-${Date.now()}`,
+        id,
         title,
         notes: notes || undefined,
         due: dueIso,
+        dueTime,
         status: 'needsAction',
       };
       this.tasks.unshift(newTask);
       this.render();
       this.onTasksChanged?.();
-      showToast('Task added (Demo Mode)');
+      showToast(dueTime ? `Task scheduled for ${dueTime} (Demo)` : 'Task added (Demo Mode)');
     } else {
-      showToast('Sign in with Google or enable Demo Mode to add tasks.');
+      showToast('Sign in with Google to add tasks.');
     }
   }
 
@@ -216,20 +268,27 @@ export class TasksWidget {
     }
   }
 
-  _formatDue(dueIso) {
+  _formatDue(dueIso, dueTime) {
     if (!dueIso) return null;
     const [y, m, d] = dueIso.slice(0, 10).split('-').map(Number);
     const dueDay = new Date(y, m - 1, d);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const diffDays = Math.round((dueDay - today) / 86400000);
-    if (diffDays < 0) return { label: `${Math.abs(diffDays)}d late`, overdue: true };
-    if (diffDays === 0) return { label: 'Today', overdue: false };
-    if (diffDays === 1) return { label: 'Tomorrow', overdue: false };
-    return {
-      label: dueDay.toLocaleDateString([], { month: 'short', day: 'numeric' }),
-      overdue: false,
-    };
+    let label = '';
+    let overdue = false;
+    if (diffDays < 0) {
+      label = `${Math.abs(diffDays)}d late`;
+      overdue = true;
+    } else if (diffDays === 0) {
+      label = 'Today';
+    } else if (diffDays === 1) {
+      label = 'Tomorrow';
+    } else {
+      label = dueDay.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+    if (dueTime) label = `${label} · ${dueTime}`;
+    return { label, overdue };
   }
 
   render() {
@@ -251,7 +310,7 @@ export class TasksWidget {
 
     if (!visible.length) {
       this.container.innerHTML = `<div class="empty-state">${
-        this.filterText ? 'No matching tasks.' : 'All caught up! Add a task above.'
+        this.filterText ? 'No matching tasks.' : 'All caught up!'
       }</div>`;
       return;
     }
@@ -259,7 +318,7 @@ export class TasksWidget {
     this.container.innerHTML = visible
       .map((t) => {
         const done = t.status === 'completed';
-        const due = this._formatDue(t.due);
+        const due = this._formatDue(t.due, t.dueTime);
         return `
           <div class="task-row ${done ? 'completed' : ''}">
             <input

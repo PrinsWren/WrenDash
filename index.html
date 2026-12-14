@@ -20,14 +20,6 @@
           </div>
         </div>
 
-        <button id="create-btn" class="btn btn-primary btn-create" title="Create Event or Task (n)">
-          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span>Create</span>
-        </button>
-
         <div class="search-box">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"></circle>
@@ -139,6 +131,13 @@
       <section class="calendar-panel" aria-label="Google Calendar">
         <div class="cal-toolbar">
           <div class="cal-nav-left">
+            <button id="create-btn" class="btn btn-primary btn-create btn-sm" title="Create Event or Task (n)">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>Create</span>
+            </button>
             <button id="cal-today-btn" class="btn btn-subtle btn-sm">Today</button>
             <div class="cal-arrows">
               <button id="cal-prev-btn" class="icon-btn-sm" title="Previous" aria-label="Previous period">
@@ -156,6 +155,20 @@
           </div>
 
           <div class="cal-nav-right">
+            <div class="cal-dropdown-wrap">
+              <button id="cal-calendars-btn" class="btn btn-subtle btn-xs" aria-haspopup="true" aria-expanded="false" title="Show/hide calendars &amp; labels">
+                <span class="cal-dots-preview" id="cal-dots-preview"></span>
+                <span>Calendars</span>
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div id="cal-calendars-menu" class="dropdown-menu cal-menu hidden">
+                <div class="dropdown-header"><span>My Calendars</span></div>
+                <div id="cal-calendars-list" class="dropdown-list"></div>
+              </div>
+            </div>
+
             <label class="checkbox-label tiny" title="Show Google Tasks with due dates on calendar">
               <input type="checkbox" id="cal-show-tasks-toggle" checked />
               <span>Tasks</span>
@@ -212,11 +225,25 @@
           </div>
 
           <div class="panel-body">
-            <form id="add-task-form" class="task-add-form">
-              <input id="add-task-input" type="text" placeholder="+ Add a task" autocomplete="off" />
+            <button type="button" id="tasks-add-trigger" class="task-add-trigger">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                <circle cx="12" cy="12" r="9"></circle>
+                <line x1="12" y1="8" x2="12" y2="16"></line>
+                <line x1="8" y1="12" x2="16" y2="12"></line>
+              </svg>
+              <span>Add a task</span>
+            </button>
+            <form id="add-task-form" class="task-add-form hidden">
+              <input id="add-task-input" type="text" placeholder="Task title…" autocomplete="off" />
               <div class="task-add-meta">
-                <input id="add-task-due" type="date" aria-label="Optional due date" title="Add date (appears on Calendar)" />
-                <button type="submit" class="btn btn-primary btn-xs">Add</button>
+                <div class="task-add-dt">
+                  <input id="add-task-due" type="date" aria-label="Optional due date" title="Optional date" />
+                  <input id="add-task-time" type="time" aria-label="Optional time" title="Optional time" />
+                </div>
+                <div class="task-add-btns">
+                  <button type="button" id="cancel-add-task" class="btn btn-subtle btn-xs">Cancel</button>
+                  <button type="submit" class="btn btn-primary btn-xs">Add</button>
+                </div>
               </div>
             </form>
             <div id="tasks-content" class="side-list"></div>
@@ -444,16 +471,21 @@
           </div>
         </div>
 
+        <div class="form-row-2" id="create-time-row">
+          <div>
+            <label class="field-label" for="create-start-time" id="create-start-label">Start</label>
+            <input id="create-start-time" type="time" value="09:00" />
+          </div>
+          <div id="create-end-wrap">
+            <label class="field-label" for="create-end-time">End</label>
+            <input id="create-end-time" type="time" value="10:00" />
+          </div>
+        </div>
+
         <div id="create-event-fields">
-          <div class="form-row-2" id="create-time-row">
-            <div>
-              <label class="field-label" for="create-start-time">Start</label>
-              <input id="create-start-time" type="time" value="09:00" />
-            </div>
-            <div>
-              <label class="field-label" for="create-end-time">End</label>
-              <input id="create-end-time" type="time" value="10:00" />
-            </div>
+          <div>
+            <label class="field-label" for="create-calendar-select">Calendar</label>
+            <select id="create-calendar-select" class="modal-select"></select>
           </div>
 
           <div>
@@ -462,14 +494,15 @@
           </div>
 
           <div>
-            <label class="field-label">Color</label>
+            <label class="field-label">Color override (optional)</label>
             <div class="color-swatches" id="create-event-color">
-              <button type="button" class="swatch active" data-color="#38bdf8" data-color-id="7" style="background:#38bdf8"></button>
-              <button type="button" class="swatch" data-color="#818cf8" data-color-id="9" style="background:#818cf8"></button>
-              <button type="button" class="swatch" data-color="#10b981" data-color-id="2" style="background:#10b981"></button>
-              <button type="button" class="swatch" data-color="#f59e0b" data-color-id="5" style="background:#f59e0b"></button>
-              <button type="button" class="swatch" data-color="#f43f5e" data-color-id="11" style="background:#f43f5e"></button>
-              <button type="button" class="swatch" data-color="#a855f7" data-color-id="3" style="background:#a855f7"></button>
+              <button type="button" class="swatch active" data-color="" data-color-id="" title="Use calendar default color" style="background:linear-gradient(135deg,#52525b 50%,#a1a1aa 50%)"></button>
+              <button type="button" class="swatch" data-color="#039be5" data-color-id="7" style="background:#039be5"></button>
+              <button type="button" class="swatch" data-color="#3f51b5" data-color-id="9" style="background:#3f51b5"></button>
+              <button type="button" class="swatch" data-color="#33b679" data-color-id="2" style="background:#33b679"></button>
+              <button type="button" class="swatch" data-color="#f6bf26" data-color-id="5" style="background:#f6bf26"></button>
+              <button type="button" class="swatch" data-color="#d50000" data-color-id="11" style="background:#d50000"></button>
+              <button type="button" class="swatch" data-color="#8e24aa" data-color-id="3" style="background:#8e24aa"></button>
             </div>
           </div>
         </div>
@@ -498,6 +531,7 @@
         <button id="close-detail-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
+        <div id="detail-calendar-badge" class="detail-cal-badge hidden"></div>
         <div id="detail-time" class="detail-line"></div>
         <div id="detail-location" class="detail-line hidden"></div>
         <div id="detail-description" class="detail-desc hidden"></div>
@@ -535,6 +569,51 @@
           <button type="submit" class="btn btn-primary btn-sm">Send</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Keep Extension Simple Install Popup -->
+  <div id="keep-setup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="keep-setup-title">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <h2 id="keep-setup-title">Install Google Keep Sync Extension</h2>
+        <button id="close-keep-setup-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted tiny">
+          Google restricts the Keep REST API for browser sign-ins, so this tiny local-only extension syncs your
+          <code>keep.google.com</code> notes in the background with <strong>no Keep tab open</strong>.
+        </p>
+
+        <div id="keep-setup-live-status" class="status-box">Checking if extension is installed…</div>
+
+        <ol class="setup-steps">
+          <li>
+            <strong>Download &amp; unzip the extension</strong>
+            <div class="step-action">
+              <a href="./wrendash-keep-extension.zip" download="wrendash-keep-extension.zip" class="btn btn-primary btn-sm">
+                Download Extension (.zip)
+              </a>
+            </div>
+          </li>
+          <li>
+            <strong>Open Chrome Extensions &amp; turn on Developer mode</strong>
+            <div class="step-action">
+              <code>chrome://extensions</code>
+              <button type="button" id="copy-chrome-ext-url" class="btn btn-subtle btn-xs">Copy URL</button>
+            </div>
+          </li>
+          <li>
+            <strong>Click “Load unpacked” and pick the unzipped folder</strong>
+            <div class="muted tiny">Then click Check Connection below — your Keep notes load immediately.</div>
+          </li>
+        </ol>
+
+        <div class="modal-footer-inline">
+          <button type="button" id="keep-setup-recheck" class="btn btn-subtle btn-sm">Check Connection</button>
+          <button type="button" id="done-keep-setup-btn" class="btn btn-primary btn-sm">Done</button>
+        </div>
+      </div>
     </div>
   </div>
 
