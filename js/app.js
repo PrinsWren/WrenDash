@@ -513,10 +513,10 @@ class DailyWorkspaceApp {
       setTimeout(() => {
         this._updateKeepSetupStatus();
         if (extensionBridge.connected) {
-          extensionBridge.syncKeep({ background: true });
+          extensionBridge.syncKeep({ background: true, email: googleAuth.userEmail || '' });
           showToast('Keep Sync extension connected — syncing notes!');
         } else {
-          showToast('Extension not detected yet — load the unzipped folder in chrome://extensions, then refresh.');
+          showToast('Extension not detected yet — load the unzipped folder in chrome://extensions.');
         }
       }, 450);
     });

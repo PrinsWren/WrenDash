@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Daily Hub Keep Companion",
-  "version": "1.1.0",
-  "description": "Local-only background Google Keep sync for Daily Hub (no Keep tab needed if Google restricts the Keep REST API on personal accounts).",
+  "version": "1.2.0",
+  "description": "Local-only background Google Keep sync for Daily Hub (auto-connects with no page refresh or open Keep tab needed).",
   "permissions": [
-    "tabs"
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
     "https://keep.google.com/*",

@@ -1,3 +1,4 @@
+import { googleAuth } from '../auth.js';
 import { extensionBridge } from '../bridge.js';
 import { escapeHtml, showToast } from '../utils.js';
 
@@ -7,6 +8,7 @@ export class KeepWidget {
 
     this.extNotes = [];
     this.extMeta = null;
+    this.isSyncing = false;
     this.filterText = '';
 
     this.bannerEl = document.getElementById('keep-status-banner');
@@ -17,11 +19,17 @@ export class KeepWidget {
     this._subscribeBridge();
   }
 
+  _triggerSync(toastMsg = null) {
+    this.isSyncing = true;
+    this.render();
+    if (toastMsg) showToast(toastMsg);
+    extensionBridge.syncKeep({ background: true, email: googleAuth.userEmail || '' });
+  }
+
   _bindControls() {
     document.getElementById('keep-sync-btn')?.addEventListener('click', () => {
       if (extensionBridge.connected) {
-        showToast('Syncing Google Keep in background…');
-        extensionBridge.syncKeep({ background: true });
+        this._triggerSync('Syncing Google Keep in background…');
       } else {
         this.openKeepSetup?.();
       }
@@ -32,8 +40,7 @@ export class KeepWidget {
       if (!btn) return;
       const action = btn.dataset.keepAction;
       if (action === 'sync-extension') {
-        extensionBridge.syncKeep({ background: true });
-        showToast('Fetching Keep notes in background…');
+        this._triggerSync('Syncing Google Keep in background…');
       } else if (action === 'open-keep-setup') {
         this.openKeepSetup?.();
       }
@@ -45,10 +52,12 @@ export class KeepWidget {
 
   _subscribeBridge() {
     extensionBridge.subscribe((msg) => {
-      if (msg.type === 'PONG' && !this.extNotes.length) {
-        extensionBridge.syncKeep({ background: true });
+      if (msg.type === 'PONG' && !this.extNotes.length && !this.isSyncing) {
+        this._triggerSync();
+        return;
       }
       if (msg.type === 'KEEP_DATA') {
+        this.isSyncing = false;
         this.extNotes = msg.payload?.notes || [];
         this.extMeta = msg.payload || null;
       }
@@ -63,7 +72,8 @@ export class KeepWidget {
 
   async refresh() {
     if (extensionBridge.connected) {
-      extensionBridge.syncKeep({ background: true });
+      this._triggerSync();
+      return;
     }
     this.render();
   }
@@ -119,7 +129,9 @@ export class KeepWidget {
 
     if (!visible.length) {
       this.contentEl.innerHTML = `<div class="empty-state">${
-        this.filterText
+        this.isSyncing
+          ? 'Syncing Google Keep notes…'
+          : this.filterText
           ? 'No matching Keep notes.'
           : 'No Google Keep notes found yet — click Sync to refresh.'
       }</div>`;

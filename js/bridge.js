@@ -43,8 +43,8 @@ class ExtensionBridge {
     this.send('PING');
   }
 
-  syncKeep({ background = true } = {}) {
-    this.send('SYNC_KEEP', { background });
+  syncKeep({ background = true, email = '' } = {}) {
+    this.send('SYNC_KEEP', { background, email });
   }
 }
 

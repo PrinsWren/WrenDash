@@ -18,6 +18,13 @@
     );
   }
 
+  // Prevent duplicate listeners if programmatically injected right after install/reload
+  if (window.__wrendashBridgeLoaded === VERSION) {
+    postToPage('PONG', { version: VERSION });
+    return;
+  }
+  window.__wrendashBridgeLoaded = VERSION;
+
   // Listen for requests from the dashboard page
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
@@ -49,7 +56,7 @@
     postToPage(message.pushType, message.payload);
   });
 
-  // Announce availability once DOM is ready
+  // Announce availability immediately once DOM is ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => postToPage('PONG', { version: VERSION }));
   } else {
