@@ -1114,13 +1114,14 @@ export class CalendarWidget {
     document.getElementById('detail-location')?.classList.add('hidden');
 
     const descEl = document.getElementById('detail-description');
+    const notes = (task.notes || '').trim();
     if (descEl) {
-      if (task.notes) {
-        descEl.textContent = task.notes;
+      if (notes) {
+        descEl.textContent = notes;
         descEl.classList.remove('hidden');
       } else {
-        descEl.textContent = 'No description added for this task.';
-        descEl.classList.remove('hidden');
+        descEl.textContent = '';
+        descEl.classList.add('hidden');
       }
     }
 
@@ -1195,11 +1196,15 @@ export class CalendarWidget {
     }
 
     const descEl = document.getElementById('detail-description');
-    if (ev.description) {
-      descEl.textContent = ev.description;
-      descEl.classList.remove('hidden');
-    } else {
-      descEl.classList.add('hidden');
+    const desc = (ev.description || '').trim();
+    if (descEl) {
+      if (desc) {
+        descEl.textContent = desc;
+        descEl.classList.remove('hidden');
+      } else {
+        descEl.textContent = '';
+        descEl.classList.add('hidden');
+      }
     }
 
     const joinBtn = document.getElementById('detail-join-btn');
