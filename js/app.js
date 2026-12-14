@@ -182,12 +182,7 @@ class DailyWorkspaceApp {
     return (this.settings.spotifyClientId || APP_CONFIG.SPOTIFY_CLIENT_ID || '').trim();
   }
 
-  async _handleGoogleAuthClick() {
-    if (googleAuth.isSignedIn()) {
-      googleAuth.signOut();
-      showToast('Signed out of Google');
-      return;
-    }
+  async _handleGoogleSignIn() {
     const clientId = this.getGoogleClientId();
     if (!clientId) {
       showToast('One-time owner setup: set GOOGLE_CLIENT_ID in js/config.js (or Owner Setup below).');
@@ -207,12 +202,66 @@ class DailyWorkspaceApp {
     }
   }
 
+  _handleGoogleSignOut() {
+    this._closeAccountMenu();
+    googleAuth.signOut();
+    showToast('Signed out of Google');
+  }
+
+  async _handleGoogleAuthClick() {
+    if (googleAuth.isSignedIn()) {
+      this._handleGoogleSignOut();
+      return;
+    }
+    await this._handleGoogleSignIn();
+  }
+
+  _toggleAccountMenu(forceOpen) {
+    const menu = document.getElementById('google-account-menu');
+    const btn = document.getElementById('google-auth-btn');
+    if (!menu || !btn) return;
+    const willOpen = typeof forceOpen === 'boolean' ? forceOpen : menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !willOpen);
+    btn.setAttribute('aria-expanded', String(willOpen));
+  }
+
+  _closeAccountMenu() {
+    this._toggleAccountMenu(false);
+  }
+
   _initTopbar() {
     document.getElementById('create-btn')?.addEventListener('click', () => {
       this.openCreateModal({ type: 'event', date: todayYmd() });
     });
 
-    document.getElementById('google-auth-btn')?.addEventListener('click', () => this._handleGoogleAuthClick());
+    const authBtn = document.getElementById('google-auth-btn');
+    const accountWrap = document.getElementById('google-account-wrap');
+    const accountMenu = document.getElementById('google-account-menu');
+
+    authBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (googleAuth.isSignedIn()) {
+        this._toggleAccountMenu();
+      } else {
+        this._handleGoogleSignIn();
+      }
+    });
+
+    document.getElementById('google-logout-btn')?.addEventListener('click', () => {
+      this._handleGoogleSignOut();
+    });
+
+    accountMenu?.addEventListener('click', (e) => {
+      if (e.target.closest('a.account-menu-item')) {
+        this._closeAccountMenu();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (accountWrap && !accountWrap.contains(e.target)) {
+        this._closeAccountMenu();
+      }
+    });
 
     const refreshBtn = document.getElementById('refresh-all-btn');
     refreshBtn?.addEventListener('click', async () => {
@@ -230,7 +279,10 @@ class DailyWorkspaceApp {
     const dot = document.getElementById('google-auth-dot');
     const avatar = document.getElementById('google-auth-avatar');
     const label = document.getElementById('google-auth-label');
+    const caret = document.getElementById('google-auth-caret');
     const settingsBtn = document.getElementById('setting-google-signin');
+    const menuName = document.getElementById('account-menu-name');
+    const menuEmail = document.getElementById('account-menu-email');
 
     if (googleAuth.isSignedIn()) {
       const pic = googleAuth.userProfile?.picture;
@@ -243,15 +295,31 @@ class DailyWorkspaceApp {
         dot?.classList.remove('hidden');
         dot?.classList.add('live');
       }
-      if (label) {
-        const who = googleAuth.userProfile?.name || googleAuth.userEmail || 'Google';
-        label.textContent = `${who} · Sign out`;
-      }
+      const who = googleAuth.userProfile?.name || googleAuth.userEmail || 'Google';
+      const email = googleAuth.userEmail || googleAuth.userProfile?.email || '';
+      if (label) label.textContent = who;
+      caret?.classList.remove('hidden');
+      if (menuName) menuName.textContent = who;
+      if (menuEmail) menuEmail.textContent = email;
+
+      // Deep-link Google apps with ?authuser=<email> so they open the exact signed-in account
+      const suffix = email ? `?authuser=${encodeURIComponent(email)}` : '';
+      const calLink = document.getElementById('account-link-calendar');
+      const tasksLink = document.getElementById('account-link-tasks');
+      const keepLink = document.getElementById('account-link-keep');
+      const gmailLink = document.getElementById('account-link-gmail');
+      if (calLink) calLink.href = `https://calendar.google.com/calendar/u/0/r${suffix}`;
+      if (tasksLink) tasksLink.href = `https://tasks.google.com/${suffix}`;
+      if (keepLink) keepLink.href = `https://keep.google.com/${suffix}`;
+      if (gmailLink) gmailLink.href = `https://mail.google.com/mail/u/0/${suffix}`;
+
       if (settingsBtn) settingsBtn.textContent = 'Sign out of Google';
     } else {
+      this._closeAccountMenu();
       avatar?.classList.add('hidden');
       dot?.classList.remove('hidden');
       dot?.classList.remove('live');
+      caret?.classList.add('hidden');
       if (label) label.textContent = 'Sign in with Google';
       if (settingsBtn) settingsBtn.textContent = 'Sign in with Google';
     }
@@ -512,6 +580,7 @@ class DailyWorkspaceApp {
       const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
       if (e.key === 'Escape') {
+        this._closeAccountMenu();
         document.getElementById('create-modal')?.classList.add('hidden');
         document.getElementById('event-detail-modal')?.classList.add('hidden');
         document.getElementById('compose-modal')?.classList.add('hidden');

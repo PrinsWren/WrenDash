@@ -90,12 +90,75 @@
 
         <div class="topbar-divider" aria-hidden="true"></div>
 
-        <!-- Single Google Sign-In button for Calendar + Tasks + Keep + Gmail -->
-        <button id="google-auth-btn" class="btn btn-google btn-sm" title="One Google sign-in loads Calendar, Tasks, Keep &amp; Gmail">
-          <img id="google-auth-avatar" class="auth-avatar hidden" alt="" referrerpolicy="no-referrer" />
-          <span class="auth-dot" id="google-auth-dot"></span>
-          <span id="google-auth-label">Sign in with Google</span>
-        </button>
+        <!-- Single Google Sign-In / Account Dropdown -->
+        <div class="account-dropdown-wrap" id="google-account-wrap">
+          <button id="google-auth-btn" class="btn btn-google btn-sm" aria-haspopup="menu" aria-expanded="false" title="Google Account">
+            <img id="google-auth-avatar" class="auth-avatar hidden" alt="" referrerpolicy="no-referrer" />
+            <span class="auth-dot" id="google-auth-dot"></span>
+            <span id="google-auth-label">Sign in with Google</span>
+            <svg id="google-auth-caret" class="icon-xs hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div id="google-account-menu" class="dropdown-menu account-menu hidden" role="menu" aria-label="Google account menu">
+            <div class="account-menu-header">
+              <div id="account-menu-name" class="account-menu-name">Google Account</div>
+              <div id="account-menu-email" class="account-menu-email muted tiny"></div>
+            </div>
+
+            <div class="account-menu-section-label">Open Google App</div>
+            <div class="account-menu-list">
+              <a id="account-link-calendar" class="account-menu-item" href="https://calendar.google.com" target="_blank" rel="noopener noreferrer" role="menuitem">
+                <span class="g-app-icon cal" aria-hidden="true">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                  </svg>
+                </span>
+                <span>Calendar</span>
+              </a>
+              <a id="account-link-tasks" class="account-menu-item" href="https://tasks.google.com" target="_blank" rel="noopener noreferrer" role="menuitem">
+                <span class="g-app-icon tasks" aria-hidden="true">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </span>
+                <span>Tasks</span>
+              </a>
+              <a id="account-link-keep" class="account-menu-item" href="https://keep.google.com" target="_blank" rel="noopener noreferrer" role="menuitem">
+                <span class="g-app-icon keep" aria-hidden="true">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+                    <path d="M9 18h6M10 22h4"></path>
+                  </svg>
+                </span>
+                <span>Keep</span>
+              </a>
+              <a id="account-link-gmail" class="account-menu-item" href="https://mail.google.com" target="_blank" rel="noopener noreferrer" role="menuitem">
+                <span class="g-app-icon mail" aria-hidden="true">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                  </svg>
+                </span>
+                <span>Gmail</span>
+              </a>
+            </div>
+
+            <div class="account-menu-divider"></div>
+            <button type="button" id="google-logout-btn" class="account-menu-item account-menu-logout" role="menuitem">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+              <span>Log out</span>
+            </button>
+          </div>
+        </div>
 
         <button id="refresh-all-btn" class="icon-btn" title="Refresh all (r)" aria-label="Refresh all">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
