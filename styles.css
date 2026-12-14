@@ -1440,10 +1440,13 @@ code {
 
 .gmail-row {
   display: grid;
-  grid-template-columns: 28px 185px minmax(0, 1fr) auto;
+  grid-template-columns: 28px 185px minmax(0, 1fr) 112px;
   align-items: center;
   gap: 10px;
-  padding: 9px 14px;
+  height: 40px;
+  min-height: 40px;
+  flex-shrink: 0;
+  padding: 0 14px;
   border-bottom: 1px solid var(--grid-line);
   cursor: pointer;
   background: var(--bg-surface);
@@ -1564,7 +1567,9 @@ code {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 78px;
+  width: 112px;
+  height: 26px;
+  flex-shrink: 0;
 }
 .gmail-date {
   font-size: 11.5px;
@@ -1583,6 +1588,17 @@ code {
 }
 .gmail-row:hover .gmail-date { display: none; }
 .gmail-row:hover .gmail-hover-actions { display: flex; }
+
+.gmail-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 14px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--grid-line);
+  background: var(--bg-surface);
+}
 
 /* Inline Gmail Reading Pane */
 .gmail-reader {
@@ -2127,6 +2143,6 @@ code {
     border-top: 1px solid var(--border);
   }
   .gmail-row {
-    grid-template-columns: 26px 125px minmax(0, 1fr) auto;
+    grid-template-columns: 26px 125px minmax(0, 1fr) 112px;
   }
 }
