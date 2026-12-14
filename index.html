@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Daily Hub — Google Workspace &amp; Spotify</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111827'/%3E%3Crect x='5' y='6' width='22' height='21' rx='4' fill='none' stroke='%2338bdf8' stroke-width='2.2'/%3E%3Cline x1='5' y1='12' x2='27' y2='12' stroke='%2338bdf8' stroke-width='2'/%3E%3Crect x='9' y='15' width='6' height='4' rx='1' fill='%23818cf8'/%3E%3Crect x='17' y='19' width='6' height='4' rx='1' fill='%23f59e0b'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="workspace-shell">
+    <!-- Top Bar: Brand + Create + Search | Top-Right Spotify Controller + Single Google Login -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-cal-icon" id="brand-today-num" aria-hidden="true">14</div>
+          <div>
+            <h1>Daily Hub</h1>
+            <span id="live-clock" class="muted tiny">Loading…</span>
+          </div>
+        </div>
+
+        <button id="create-btn" class="btn btn-primary btn-create" title="Create Event or Task (n)">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Create</span>
+        </button>
+
+        <div class="search-box">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="global-search" type="search" placeholder="Search calendar, tasks, keep, gmail… ( / )" autocomplete="off" />
+          <button id="clear-search" class="icon-btn-xs hidden" aria-label="Clear search">&times;</button>
+        </div>
+      </div>
+
+      <!-- Top-Right: Spotify Mini-Controller + Single Google Login + Settings -->
+      <div class="topbar-right">
+        <div class="spotify-bar" id="spotify-bar" aria-label="Spotify Player Controls">
+          <span class="spotify-dot" id="spotify-status-dot" title="Spotify status"></span>
+          <div class="spotify-track-meta">
+            <div id="spotify-track-title" class="spotify-title">Lofi Beats</div>
+            <div id="spotify-track-artist" class="spotify-artist">Demo Player</div>
+          </div>
+
+          <div class="spotify-controls">
+            <button id="sp-shuffle-btn" class="sp-btn" title="Toggle Shuffle" aria-pressed="false" aria-label="Shuffle">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+            </button>
+            <button id="sp-prev-btn" class="sp-btn" title="Previous track" aria-label="Previous">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"></path>
+              </svg>
+            </button>
+            <button id="sp-play-btn" class="sp-btn sp-play" title="Play / Pause" aria-label="Play or Pause">
+              <svg id="sp-icon-play" class="icon-sm" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M8 5v14l11-7z"></path>
+              </svg>
+              <svg id="sp-icon-pause" class="icon-sm hidden" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 5h4v14H6zm8 0h4v14h-4z"></path>
+              </svg>
+            </button>
+            <button id="sp-next-btn" class="sp-btn" title="Skip to next track" aria-label="Next">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="spotify-dropdown-wrap">
+            <button id="sp-playlist-btn" class="sp-playlist-btn" aria-haspopup="listbox" aria-expanded="false" title="Select playlist">
+              <span id="sp-playlist-label">Playlists</span>
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div id="sp-playlist-menu" class="dropdown-menu hidden" role="listbox">
+              <div class="dropdown-header">
+                <span>Select Playlist</span>
+                <button id="sp-connect-inline" class="btn-link tiny">Connect Spotify</button>
+              </div>
+              <div id="sp-playlist-list" class="dropdown-list"></div>
+            </div>
+          </div>
+
+          <button id="sp-connect-quick" class="sp-connect-pill" title="Click to log in to your Spotify account">Connect</button>
+        </div>
+
+        <div class="topbar-divider" aria-hidden="true"></div>
+
+        <!-- Single Google Sign-In button for Calendar + Tasks + Keep + Gmail -->
+        <button id="google-auth-btn" class="btn btn-google btn-sm" title="One Google sign-in loads Calendar, Tasks, Keep &amp; Gmail">
+          <img id="google-auth-avatar" class="auth-avatar hidden" alt="" referrerpolicy="no-referrer" />
+          <span class="auth-dot" id="google-auth-dot"></span>
+          <span id="google-auth-label">Sign in with Google</span>
+        </button>
+
+        <button id="refresh-all-btn" class="icon-btn" title="Refresh all (r)" aria-label="Refresh all">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+            <path d="M16 16h5v5"></path>
+          </svg>
+        </button>
+
+        <button id="theme-toggle-btn" class="icon-btn" title="Toggle light / dark theme" aria-label="Toggle theme">
+          <svg id="theme-icon-sun" class="icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <button id="settings-btn" class="icon-btn" title="Settings &amp; API Keys" aria-label="Open Settings">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Upper Split: Full Google Calendar (Left) + Side Panel (Google Tasks + Google Keep on Right) -->
+    <div class="main-split" id="main-split">
+      <!-- Big Google Calendar -->
+      <section class="calendar-panel" aria-label="Google Calendar">
+        <div class="cal-toolbar">
+          <div class="cal-nav-left">
+            <button id="cal-today-btn" class="btn btn-subtle btn-sm">Today</button>
+            <div class="cal-arrows">
+              <button id="cal-prev-btn" class="icon-btn-sm" title="Previous" aria-label="Previous period">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+              </button>
+              <button id="cal-next-btn" class="icon-btn-sm" title="Next" aria-label="Next period">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </button>
+            </div>
+            <h2 id="cal-period-label" class="cal-period-title">December 2026</h2>
+          </div>
+
+          <div class="cal-nav-right">
+            <label class="checkbox-label tiny" title="Show Google Tasks with due dates on calendar">
+              <input type="checkbox" id="cal-show-tasks-toggle" checked />
+              <span>Tasks</span>
+            </label>
+
+            <div class="segmented" id="cal-view-switcher" role="tablist" aria-label="Calendar view">
+              <button data-view="day" role="tab">Day</button>
+              <button data-view="week" class="active" role="tab">Week</button>
+              <button data-view="month" role="tab">Month</button>
+              <button data-view="schedule" role="tab">Schedule</button>
+            </div>
+
+            <button id="toggle-sidebar-btn" class="icon-btn-sm" title="Toggle right Tasks &amp; Keep panel" aria-label="Toggle right sidebar">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <line x1="15" y1="3" x2="15" y2="21"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="calendar-viewport" class="cal-viewport"></div>
+      </section>
+
+      <!-- Right Side Panel (Just like Google Calendar's Side Panel): Google Tasks (top) + Google Keep (bottom) -->
+      <aside class="right-sidebar" id="right-sidebar" aria-label="Google Tasks and Google Keep">
+        <!-- Google Tasks Panel -->
+        <section class="side-panel" data-panel="tasks" id="panel-tasks">
+          <div class="panel-header" data-collapse-trigger="tasks">
+            <div class="panel-title-group">
+              <button class="collapse-chevron" aria-label="Toggle Tasks" aria-expanded="true">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <span class="g-app-icon tasks" aria-hidden="true">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </span>
+              <h3>Tasks</h3>
+              <span class="pill-count" id="badge-tasks">0</span>
+            </div>
+            <div class="panel-actions" data-stop-collapse>
+              <select id="task-list-select" class="select-sm" aria-label="Task list"></select>
+              <a class="icon-btn-xs" href="https://tasks.google.com" target="_blank" rel="noopener noreferrer" title="Open Google Tasks">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <line x1="10" y1="14" x2="21" y2="3"></line>
+                </svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <form id="add-task-form" class="task-add-form">
+              <input id="add-task-input" type="text" placeholder="+ Add a task" autocomplete="off" />
+              <div class="task-add-meta">
+                <input id="add-task-due" type="date" aria-label="Optional due date" title="Add date (appears on Calendar)" />
+                <button type="submit" class="btn btn-primary btn-xs">Add</button>
+              </div>
+            </form>
+            <div id="tasks-content" class="side-list"></div>
+            <div class="panel-footer">
+              <label class="checkbox-label tiny">
+                <input type="checkbox" id="show-completed-tasks" />
+                <span>Completed</span>
+              </label>
+              <span id="tasks-meta" class="muted tiny"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Google Keep Panel (Directly below Tasks on the right!) -->
+        <section class="side-panel" data-panel="keep" id="panel-keep">
+          <div class="panel-header" data-collapse-trigger="keep">
+            <div class="panel-title-group">
+              <button class="collapse-chevron" aria-label="Toggle Keep" aria-expanded="true">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <span class="g-app-icon keep" aria-hidden="true">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+                  <path d="M9 18h6M10 22h4"></path>
+                </svg>
+              </span>
+              <h3>Keep</h3>
+              <span class="pill-count" id="badge-keep">0</span>
+            </div>
+            <div class="panel-actions" data-stop-collapse>
+              <div class="segmented-xs" id="keep-mode-toggle" title="Switch Keep source">
+                <button class="active" data-tab="api">Keep</button>
+                <button data-tab="extension">Ext</button>
+                <button data-tab="local">Local</button>
+              </div>
+              <button id="keep-sync-btn" class="icon-btn-xs" title="Sync Keep" aria-label="Sync Keep">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+              </button>
+              <a class="icon-btn-xs" href="https://keep.google.com" target="_blank" rel="noopener noreferrer" title="Open Google Keep">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <line x1="10" y1="14" x2="21" y2="3"></line>
+                </svg>
+              </a>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <div id="keep-status-banner" class="bridge-status hidden"></div>
+
+            <!-- Google Keep Side-Panel "Take a note..." composer -->
+            <form id="keep-composer" class="keep-side-composer">
+              <input id="keep-new-title" type="text" placeholder="Title" autocomplete="off" />
+              <textarea id="keep-new-body" rows="2" placeholder="Take a note…"></textarea>
+              <div class="keep-composer-bar">
+                <div class="keep-composer-options">
+                  <button type="button" id="keep-type-toggle" class="btn btn-subtle btn-xs" data-checklist="false" title="Toggle checklist mode">☐ List</button>
+                  <div class="color-swatches" id="keep-color-picker" aria-label="Note color">
+                    <button type="button" class="swatch active" data-tint="default" title="Default"></button>
+                    <button type="button" class="swatch" data-tint="amber" title="Yellow"></button>
+                    <button type="button" class="swatch" data-tint="teal" title="Teal"></button>
+                    <button type="button" class="swatch" data-tint="blue" title="Blue"></button>
+                    <button type="button" class="swatch" data-tint="purple" title="Purple"></button>
+                    <button type="button" class="swatch" data-tint="rose" title="Red"></button>
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-xs">Done</button>
+              </div>
+            </form>
+
+            <div id="keep-content" class="side-list keep-side-list"></div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Bottom Wide Window: Authentic Gmail Layout with 4 Category Tabs -->
+    <section class="gmail-window" data-panel="mail" id="panel-mail" aria-label="Gmail">
+      <div class="panel-header gmail-header" data-collapse-trigger="mail">
+        <div class="panel-title-group">
+          <button class="collapse-chevron" aria-label="Toggle Gmail" aria-expanded="true">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <span class="g-app-icon mail" aria-hidden="true">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+            </svg>
+          </span>
+          <h3>Gmail</h3>
+          <span class="pill-count" id="badge-mail">0</span>
+        </div>
+
+        <div class="panel-actions" data-stop-collapse>
+          <button id="gmail-compose-btn" class="btn btn-gmail-compose btn-xs">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+            <span>Compose</span>
+          </button>
+
+          <div class="segmented-xs" id="gmail-folder-toggle" aria-label="Mailbox view">
+            <button class="active" data-folder="inbox">Inbox</button>
+            <button data-folder="unread">Unread</button>
+            <button data-folder="starred">Starred</button>
+            <button data-folder="sent">Sent</button>
+            <button data-folder="all">All Mail</button>
+          </div>
+
+          <button id="gmail-refresh-btn" class="icon-btn-xs" title="Refresh Gmail" aria-label="Refresh Gmail">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+              <path d="M3 3v5h5"></path>
+            </svg>
+          </button>
+
+          <a class="icon-btn-xs" href="https://mail.google.com" target="_blank" rel="noopener noreferrer" title="Open Gmail">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" y1="14" x2="21" y2="3"></line>
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <div class="panel-body gmail-body">
+        <!-- Gmail's 4 Iconic Inbox Category Tabs -->
+        <div class="gmail-tabs" id="gmail-category-tabs" role="tablist" aria-label="Gmail categories">
+          <button class="gmail-tab active" data-category="primary" role="tab" aria-selected="true">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
+              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+            </svg>
+            <span class="gmail-tab-name">Primary</span>
+            <span class="gmail-tab-badge" id="gtab-count-primary"></span>
+          </button>
+
+          <button class="gmail-tab" data-category="promotions" role="tab" aria-selected="false">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+              <line x1="7" y1="7" x2="7.01" y2="7"></line>
+            </svg>
+            <span class="gmail-tab-name">Promotions</span>
+            <span class="gmail-tab-badge" id="gtab-count-promotions"></span>
+          </button>
+
+          <button class="gmail-tab" data-category="social" role="tab" aria-selected="false">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            <span class="gmail-tab-name">Social</span>
+            <span class="gmail-tab-badge" id="gtab-count-social"></span>
+          </button>
+
+          <button class="gmail-tab" data-category="updates" role="tab" aria-selected="false">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+            <span class="gmail-tab-name">Updates</span>
+            <span class="gmail-tab-badge" id="gtab-count-updates"></span>
+          </button>
+        </div>
+
+        <!-- Gmail Inbox Rows + Inline Reader Split -->
+        <div class="gmail-workspace" id="gmail-workspace">
+          <div id="mail-content" class="gmail-list"></div>
+          <div id="gmail-reader" class="gmail-reader hidden">
+            <div class="gmail-reader-head">
+              <h4 id="reader-subject">Subject</h4>
+              <div class="gmail-reader-actions">
+                <a id="reader-open-gmail" class="btn btn-subtle btn-xs" target="_blank" rel="noopener noreferrer">Open in Gmail</a>
+                <button id="reader-reply-btn" class="btn btn-primary btn-xs">Reply</button>
+                <button id="reader-archive-btn" class="btn btn-subtle btn-xs">Archive</button>
+                <button id="reader-close-btn" class="icon-btn-xs" aria-label="Close reader">&times;</button>
+              </div>
+            </div>
+            <div class="gmail-reader-meta">
+              <strong id="reader-from"></strong>
+              <span id="reader-date" class="muted tiny"></span>
+            </div>
+            <div id="reader-body" class="gmail-reader-body"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Create Event / Task Modal -->
+  <div id="create-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <div class="segmented" id="create-type-tabs">
+          <button type="button" class="active" data-create-type="event">Event</button>
+          <button type="button" data-create-type="task">Task</button>
+        </div>
+        <button id="close-create-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <form id="create-item-form" class="modal-body">
+        <input id="create-title" type="text" class="title-input" placeholder="Add title" required autocomplete="off" />
+
+        <div class="form-row-2">
+          <div>
+            <label class="field-label" for="create-date">Date</label>
+            <input id="create-date" type="date" required />
+          </div>
+          <div id="create-allday-wrap" class="align-end">
+            <label class="checkbox-label">
+              <input type="checkbox" id="create-allday" />
+              <span>All day</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="create-event-fields">
+          <div class="form-row-2" id="create-time-row">
+            <div>
+              <label class="field-label" for="create-start-time">Start</label>
+              <input id="create-start-time" type="time" value="09:00" />
+            </div>
+            <div>
+              <label class="field-label" for="create-end-time">End</label>
+              <input id="create-end-time" type="time" value="10:00" />
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label" for="create-location">Location / Meet link</label>
+            <input id="create-location" type="text" placeholder="Add location or video link" />
+          </div>
+
+          <div>
+            <label class="field-label">Color</label>
+            <div class="color-swatches" id="create-event-color">
+              <button type="button" class="swatch active" data-color="#38bdf8" data-color-id="7" style="background:#38bdf8"></button>
+              <button type="button" class="swatch" data-color="#818cf8" data-color-id="9" style="background:#818cf8"></button>
+              <button type="button" class="swatch" data-color="#10b981" data-color-id="2" style="background:#10b981"></button>
+              <button type="button" class="swatch" data-color="#f59e0b" data-color-id="5" style="background:#f59e0b"></button>
+              <button type="button" class="swatch" data-color="#f43f5e" data-color-id="11" style="background:#f43f5e"></button>
+              <button type="button" class="swatch" data-color="#a855f7" data-color-id="3" style="background:#a855f7"></button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="field-label" for="create-notes">Description / Notes</label>
+          <textarea id="create-notes" rows="3" placeholder="Add details…"></textarea>
+        </div>
+
+        <div class="modal-footer-inline">
+          <button type="button" id="cancel-create-btn" class="btn btn-subtle btn-sm">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="submit-create-btn">Save Event</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Event Detail Modal -->
+  <div id="event-detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <div class="detail-head-row">
+          <span id="detail-color-dot" class="detail-dot"></span>
+          <h2 id="detail-title">Event Details</h2>
+        </div>
+        <button id="close-detail-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="detail-time" class="detail-line"></div>
+        <div id="detail-location" class="detail-line hidden"></div>
+        <div id="detail-description" class="detail-desc hidden"></div>
+        <div class="detail-actions">
+          <a id="detail-join-btn" class="btn btn-primary btn-sm hidden" target="_blank" rel="noopener noreferrer">Join Video Call</a>
+          <a id="detail-gcal-link" class="btn btn-subtle btn-sm hidden" target="_blank" rel="noopener noreferrer">Open in Google Calendar</a>
+          <button id="detail-delete-btn" class="btn btn-danger btn-sm">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gmail Compose Modal -->
+  <div id="compose-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="compose-title">
+    <div class="modal-panel modal-sm">
+      <div class="modal-header">
+        <h2 id="compose-title">New Message</h2>
+        <button id="close-compose-modal" class="icon-btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <form id="compose-form" class="modal-body">
+        <div>
+          <label class="field-label" for="compose-to">To</label>
+          <input id="compose-to" type="text" placeholder="recipient@example.com" required />
+        </div>
+        <div>
+          <label class="field-label" for="compose-subject">Subject</label>
+          <input id="compose-subject" type="text" placeholder="Subject" required />
+        </div>
+        <div>
+          <label class="field-label" for="compose-body">Message</label>
+          <textarea id="compose-body" rows="6" placeholder="Write your message…"></textarea>
+        </div>
+        <div class="modal-footer-inline">
+          <button type="button" id="cancel-compose-btn" class="btn btn-subtle btn-sm">Discard</button>
+          <button type="submit" class="btn btn-primary btn-sm">Send</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings & Connections Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="settings-title">Settings &amp; Single Sign-In</h2>
+        <button id="close-settings-btn" class="icon-btn-sm" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <section class="settings-section">
+          <h3>Connected Accounts</h3>
+          <p class="muted tiny">
+            Sign in once with Google to load Calendar, Tasks, Keep, and Gmail, and connect Spotify in one click.
+          </p>
+          <div class="field-row spotify-auth-row">
+            <button type="button" id="setting-google-signin" class="btn btn-primary btn-sm">Sign in with Google</button>
+            <button type="button" id="setting-spotify-connect" class="btn btn-spotify btn-sm">Connect Spotify</button>
+            <button type="button" id="setting-spotify-disconnect" class="btn btn-subtle btn-sm hidden">Disconnect Spotify</button>
+          </div>
+          <div id="setting-spotify-status" class="muted tiny"></div>
+          <div class="field-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="setting-demo-mode" />
+              <span>Show sample Demo Mode data when signed out</span>
+            </label>
+          </div>
+        </section>
+
+        <details class="settings-details" id="owner-oauth-details">
+          <summary>Site Owner Setup (set once in <code>js/config.js</code> before deploying to GitHub Pages)</summary>
+          <div class="settings-details-body">
+            <p class="muted tiny">
+              Set <code>GOOGLE_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_ID</code> once in <code>js/config.js</code>
+              so end users never paste anything — they just click Sign in / Connect. You can also test IDs locally here:
+            </p>
+            <label class="field-label" for="setting-google-client-id">Google OAuth Client ID (public)</label>
+            <input id="setting-google-client-id" type="text" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
+
+            <label class="field-label" for="setting-spotify-client-id">Spotify Client ID (public, PKCE — redirect URI: <code id="spotify-redirect-hint"></code>)</label>
+            <input id="setting-spotify-client-id" type="text" placeholder="e.g. 4f8c9a12b3d45e6f7a8b9c0d1e2f3a4b" />
+          </div>
+        </details>
+
+        <section class="settings-section">
+          <h3>Optional Keep Fallback Extension</h3>
+          <p class="muted tiny">
+            If Google restricts the Keep API on a consumer <code>@gmail.com</code> account, loading
+            <code>daily-dashboard/extension</code> in <code>chrome://extensions</code> syncs Keep in the background automatically with no Keep tab open.
+          </p>
+          <div id="settings-extension-status" class="status-box">Checking extension…</div>
+        </section>
+      </div>
+      <div class="modal-footer">
+        <button id="reset-layout-btn" class="btn btn-subtle btn-sm">Reset Panels</button>
+        <div class="modal-footer-right">
+          <button id="cancel-settings-btn" class="btn btn-subtle btn-sm">Cancel</button>
+          <button id="save-settings-btn" class="btn btn-primary btn-sm">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
