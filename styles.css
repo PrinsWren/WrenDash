@@ -516,6 +516,82 @@ code {
 }
 .dropdown-item small { color: var(--text-muted); font-size: 11px; flex-shrink: 0; }
 
+.sp-pl-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+.sp-pl-row:hover {
+  background: var(--bg-hover);
+}
+.sp-pl-row .sp-pl-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 7px;
+  background: transparent;
+}
+.sp-pl-row .sp-pl-select:hover {
+  background: transparent;
+}
+.sp-pl-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.sp-pl-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sp-liked-heart {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #a78bfa;
+}
+.sp-pin-btn {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  margin-right: 3px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.35;
+  transition: opacity var(--transition), color var(--transition), background var(--transition);
+}
+.sp-pl-row:hover .sp-pin-btn,
+.sp-pin-btn:focus-visible {
+  opacity: 0.9;
+}
+.sp-pin-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+[data-theme="light"] .sp-pin-btn:hover {
+  background: rgba(0, 0, 0, 0.07);
+}
+.sp-pin-btn.pinned {
+  opacity: 1;
+  color: var(--c-spotify);
+}
+.sp-pl-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+#sp-playlist-menu {
+  width: 285px;
+}
+
 /* Buttons & Controls */
 .btn {
   display: inline-flex;

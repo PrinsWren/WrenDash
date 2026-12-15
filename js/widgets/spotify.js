@@ -3,12 +3,15 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 const TOKEN_KEY = 'daily_hub_spotify_token_v2';
 const PKCE_VERIFIER_KEY = 'daily_hub_spotify_pkce_verifier';
 const VOLUME_KEY = 'daily_hub_spotify_volume_v1';
+const PINNED_KEY = 'daily_hub_spotify_pinned_v1';
+const LIKED_SONGS_ID = 'liked-songs';
 const SDK_SCRIPT_URL = 'https://sdk.scdn.co/spotify-player.js';
 
 const SCOPES = [
   'streaming',
   'user-read-email',
   'user-read-private',
+  'user-library-read',
   'user-read-playback-state',
   'user-modify-playback-state',
   'user-read-currently-playing',
@@ -88,6 +91,15 @@ function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 export class SpotifyController {
   constructor({ getClientId, openSettings, onAuthChange }) {
     this.getClientId = getClientId;
@@ -106,6 +118,9 @@ export class SpotifyController {
     this.trackArtist = DEMO_PLAYLISTS[0].tracks[0].artist;
     this.playlists = DEMO_PLAYLISTS;
     this.hasLivePlaylists = false;
+    this.likedSongsTotal = null;
+    this.pinnedIds = loadJSON(PINNED_KEY, []);
+    if (!Array.isArray(this.pinnedIds)) this.pinnedIds = [];
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.pollTimer = null;
@@ -183,10 +198,22 @@ export class SpotifyController {
     return scopeStr.split(/\s+/).includes('streaming');
   }
 
+  hasLibraryScope() {
+    const scopeStr = this.tokenData?.scope || '';
+    return scopeStr.split(/\s+/).includes('user-library-read');
+  }
+
+  needsScopeUpgrade() {
+    return this.isConnected() && (!this.hasStreamingScope() || !this.hasLibraryScope());
+  }
+
   getStatusSummary() {
     if (!this.isConnected()) return 'Not connected (using Demo Player)';
     if (!this.hasStreamingScope()) {
-      return 'Connected (remote only) — click Enable Browser Audio to play directly in WrenDash';
+      return 'Connected (remote only) — click Enable Audio to play in WrenDash & sync Liked Songs';
+    }
+    if (!this.hasLibraryScope()) {
+      return 'Connected (browser player ready) — click Sync Liked to add Liked Songs';
     }
     if (this.sdkStatus === 'premium_required') {
       return 'Connected — In-browser playback requires Spotify Premium (controlling external Spotify app)';
@@ -273,6 +300,12 @@ export class SpotifyController {
     });
 
     this.playlistList?.addEventListener('click', async (e) => {
+      const pinBtn = e.target.closest('button[data-pin-id]');
+      if (pinBtn) {
+        e.stopPropagation();
+        this.togglePinPlaylist(pinBtn.dataset.pinId);
+        return;
+      }
       const item = e.target.closest('button[data-playlist-id]');
       if (!item) return;
       const pl = this.playlists.find((p) => p.id === item.dataset.playlistId);
@@ -283,7 +316,7 @@ export class SpotifyController {
 
     this.connectInlineBtn?.addEventListener('click', () => {
       this.playlistMenu?.classList.add('hidden');
-      if (this.isConnected() && this.hasStreamingScope()) {
+      if (this.isConnected() && !this.needsScopeUpgrade()) {
         this.disconnect();
       } else {
         this.connect();
@@ -335,6 +368,7 @@ export class SpotifyController {
     }
     this.playlists = DEMO_PLAYLISTS;
     this.hasLivePlaylists = false;
+    this.likedSongsTotal = null;
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.isPlaying = false;
@@ -724,26 +758,151 @@ export class SpotifyController {
     await Promise.all([this._fetchPlaylists(), this._fetchPlaybackState()]);
   }
 
+  togglePinPlaylist(playlistId) {
+    if (!playlistId || playlistId === LIKED_SONGS_ID) return;
+    const idx = this.pinnedIds.indexOf(playlistId);
+    if (idx >= 0) {
+      this.pinnedIds.splice(idx, 1);
+    } else {
+      this.pinnedIds.push(playlistId);
+    }
+    saveJSON(PINNED_KEY, this.pinnedIds);
+    this.render();
+  }
+
+  _getSortedPlaylists() {
+    const pinnedIndex = new Map(this.pinnedIds.map((id, idx) => [id, idx]));
+    const liked = [];
+    const pinned = [];
+    const regular = [];
+
+    for (const pl of this.playlists) {
+      if (pl.isLikedSongs || pl.id === LIKED_SONGS_ID) {
+        liked.push(pl);
+      } else if (pinnedIndex.has(pl.id)) {
+        pinned.push(pl);
+      } else {
+        regular.push(pl);
+      }
+    }
+
+    pinned.sort((a, b) => pinnedIndex.get(a.id) - pinnedIndex.get(b.id));
+    return { liked, pinned, regular, all: [...liked, ...pinned, ...regular] };
+  }
+
   async _fetchPlaylists() {
     try {
-      const data = await this._api('/me/playlists?limit=50');
-      const items = (data?.items || []).filter(Boolean).map((p) => ({
+      const [firstPage, savedMeta] = await Promise.all([
+        this._api('/me/playlists?limit=50'),
+        this.hasLibraryScope()
+          ? this._api('/me/tracks?limit=1').catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      let rawItems = (firstPage?.items || []).filter(Boolean);
+      if (firstPage?.next && rawItems.length === 50) {
+        try {
+          const secondPage = await this._api('/me/playlists?limit=50&offset=50');
+          rawItems = rawItems.concat((secondPage?.items || []).filter(Boolean));
+        } catch {
+          // Keep first 50 playlists if second page fails
+        }
+      }
+
+      const items = rawItems.map((p) => ({
         id: p.id,
         name: p.name,
         uri: p.uri,
         trackCount: p.tracks?.total ?? p.items?.total ?? 0,
       }));
-      if (items.length) {
-        this.playlists = items;
-        this.hasLivePlaylists = true;
-        if (!this.playlists.some((p) => p.id === this.activePlaylistId)) {
-          this.activePlaylistId = items[0].id;
-        }
+
+      this.likedSongsTotal = typeof savedMeta?.total === 'number' ? savedMeta.total : null;
+      const likedEntry = {
+        id: LIKED_SONGS_ID,
+        isLikedSongs: true,
+        name: 'Liked Songs',
+        uri: null,
+        trackCount: this.likedSongsTotal,
+      };
+
+      this.playlists = [likedEntry, ...items];
+      this.hasLivePlaylists = true;
+
+      const sorted = this._getSortedPlaylists().all;
+      if (!sorted.some((p) => p.id === this.activePlaylistId)) {
+        this.activePlaylistId = sorted[0]?.id || LIKED_SONGS_ID;
       }
       this.render();
     } catch (err) {
       console.warn('Spotify playlists error:', err.message);
     }
+  }
+
+  async _playLikedSongs(deviceId) {
+    if (!this.hasLibraryScope()) {
+      showToast("Click 'Sync Liked' (or 'Enable Audio') in the Spotify bar to allow Liked Songs.");
+      return false;
+    }
+
+    const first = await this._api('/me/tracks?limit=50&offset=0');
+    const total = Number(first?.total || 0);
+    this.likedSongsTotal = total;
+    const likedEntry = this.playlists.find((p) => p.id === LIKED_SONGS_ID);
+    if (likedEntry) likedEntry.trackCount = total;
+
+    if (!total) {
+      showToast('Your Liked Songs library is empty.');
+      return false;
+    }
+
+    let uris = [];
+    if (this.shuffle && total > 100) {
+      const maxOffset = Math.max(0, total - 50);
+      const offsetA = Math.floor(Math.random() * (maxOffset + 1));
+      let offsetB = Math.floor(Math.random() * (maxOffset + 1));
+      if (Math.abs(offsetB - offsetA) < 50 && maxOffset >= 50) {
+        offsetB = (offsetA + 50) % (maxOffset + 1);
+      }
+      const [pageA, pageB] = await Promise.all([
+        this._api(`/me/tracks?limit=50&offset=${offsetA}`),
+        this._api(`/me/tracks?limit=50&offset=${offsetB}`).catch(() => null),
+      ]);
+      const combined = [...(pageA?.items || []), ...(pageB?.items || [])];
+      uris = Array.from(
+        new Set(combined.map((it) => it?.track?.uri).filter((u) => typeof u === 'string' && u.startsWith('spotify:track:')))
+      );
+      uris = shuffleArray(uris).slice(0, 100);
+    } else {
+      let combined = [...(first?.items || [])];
+      if (total > 50) {
+        try {
+          const second = await this._api('/me/tracks?limit=50&offset=50');
+          combined = combined.concat(second?.items || []);
+        } catch {
+          // Keep first 50 liked songs
+        }
+      }
+      uris = Array.from(
+        new Set(combined.map((it) => it?.track?.uri).filter((u) => typeof u === 'string' && u.startsWith('spotify:track:')))
+      );
+      if (this.shuffle) uris = shuffleArray(uris);
+      uris = uris.slice(0, 100);
+    }
+
+    if (!uris.length) {
+      showToast('No playable tracks found in Liked Songs.');
+      return false;
+    }
+
+    if (deviceId) {
+      await this._playOnDevice(deviceId, { uris });
+    } else {
+      await this._api('/me/player/play', {
+        method: 'PUT',
+        body: JSON.stringify({ uris }),
+      });
+    }
+    return true;
   }
 
   async _fetchPlaybackState() {
@@ -863,10 +1022,14 @@ export class SpotifyController {
           });
         } else {
           if (!this.hasLivePlaylists) await this._fetchPlaylists();
+          const sorted = this._getSortedPlaylists().all;
           const pl = this.hasLivePlaylists
-            ? this.playlists.find((p) => p.id === this.activePlaylistId) || this.playlists[0]
+            ? sorted.find((p) => p.id === this.activePlaylistId) || sorted[0]
             : null;
-          if (pl?.uri) {
+          if (pl?.isLikedSongs) {
+            const started = await this._playLikedSongs(deviceId);
+            if (!started) return;
+          } else if (pl?.uri) {
             await this._playOnDevice(deviceId, { context_uri: pl.uri });
           } else {
             await this._playOnDevice(deviceId);
@@ -994,6 +1157,17 @@ export class SpotifyController {
     this._activateBrowserAudio();
     try {
       const deviceId = await this._ensureSdkDeviceId();
+      if (playlist.isLikedSongs) {
+        const started = await this._playLikedSongs(deviceId);
+        if (!started) return;
+        if (deviceId) this.isLocalActive = true;
+        this.isPlaying = true;
+        this.render();
+        showToast(deviceId ? 'Playing "Liked Songs" in WrenDash' : 'Playing "Liked Songs"');
+        setTimeout(() => this._fetchPlaybackState(), 800);
+        return;
+      }
+
       if (deviceId) {
         await this._playOnDevice(deviceId, { context_uri: playlist.uri });
         this.isLocalActive = true;
@@ -1053,21 +1227,30 @@ export class SpotifyController {
     }
 
     const connected = this.isConnected();
-    const needsAudioUpgrade = connected && !this.hasStreamingScope();
+    const needsUpgrade = this.needsScopeUpgrade();
+    const missingStreaming = connected && !this.hasStreamingScope();
 
     if (this.connectInlineBtn) {
       this.connectInlineBtn.textContent = !connected
         ? 'Connect Spotify'
-        : needsAudioUpgrade
+        : missingStreaming
           ? 'Enable Browser Audio'
-          : 'Disconnect';
+          : needsUpgrade
+            ? 'Sync Liked Songs'
+            : 'Disconnect';
     }
     if (this.connectQuickBtn) {
-      this.connectQuickBtn.classList.toggle('hidden', connected && !needsAudioUpgrade);
-      this.connectQuickBtn.textContent = needsAudioUpgrade ? 'Enable Audio' : 'Connect';
-      this.connectQuickBtn.title = needsAudioUpgrade
-        ? 'Reconnect Spotify once to play music directly inside WrenDash'
-        : 'Click to log in to your Spotify account';
+      this.connectQuickBtn.classList.toggle('hidden', connected && !needsUpgrade);
+      this.connectQuickBtn.textContent = !connected
+        ? 'Connect'
+        : missingStreaming
+          ? 'Enable Audio'
+          : 'Sync Liked';
+      this.connectQuickBtn.title = !connected
+        ? 'Click to log in to your Spotify account'
+        : missingStreaming
+          ? 'Reconnect Spotify once to play music in WrenDash and load Liked Songs'
+          : 'Reconnect Spotify once to grant Liked Songs access';
     }
 
     if (this.transferHereBtn) {
@@ -1076,18 +1259,50 @@ export class SpotifyController {
     }
 
     if (this.playlistList) {
-      this.playlistList.innerHTML = this.playlists
-        .map(
-          (p) => `
-          <button type="button" class="dropdown-item ${p.id === this.activePlaylistId ? 'active' : ''}" data-playlist-id="${escapeHtml(
-            p.id
-          )}" role="option" aria-selected="${p.id === this.activePlaylistId}">
-            <span>${escapeHtml(p.name)}</span>
-            <small>${p.trackCount ?? ''} tracks</small>
-          </button>
-        `
-        )
-        .join('');
+      const { liked, pinned, regular } = this._getSortedPlaylists();
+      const pinnedSet = new Set(this.pinnedIds);
+      const heartSvg =
+        '<svg class="sp-liked-heart" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+      const pinSvg =
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+
+      const renderRow = (p) => {
+        const isLiked = Boolean(p.isLikedSongs || p.id === LIKED_SONGS_ID);
+        const isPinned = pinnedSet.has(p.id);
+        const isActive = p.id === this.activePlaylistId;
+        const countLabel =
+          typeof p.trackCount === 'number'
+            ? `${p.trackCount} tracks`
+            : isLiked && !this.hasLibraryScope()
+              ? 'Reconnect'
+              : '';
+        return `
+          <div class="sp-pl-row">
+            <button type="button" class="dropdown-item sp-pl-select ${isActive ? 'active' : ''}" data-playlist-id="${escapeHtml(
+              p.id
+            )}" role="option" aria-selected="${isActive}">
+              <span class="sp-pl-name">${isLiked ? heartSvg : ''}<span>${escapeHtml(p.name)}</span></span>
+              <small>${escapeHtml(countLabel)}</small>
+            </button>
+            ${
+              isLiked
+                ? ''
+                : `<button type="button" class="sp-pin-btn ${isPinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(
+                    p.id
+                  )}" title="${isPinned ? 'Unpin playlist' : 'Pin playlist to top'}" aria-label="${
+                    isPinned ? 'Unpin' : 'Pin'
+                  } ${escapeHtml(p.name)}" aria-pressed="${isPinned}">${pinSvg}</button>`
+            }
+          </div>
+        `;
+      };
+
+      const topGroup = [...liked, ...pinned];
+      const parts = [];
+      if (topGroup.length) parts.push(topGroup.map(renderRow).join(''));
+      if (topGroup.length && regular.length) parts.push('<div class="sp-pl-divider" role="separator"></div>');
+      if (regular.length) parts.push(regular.map(renderRow).join(''));
+      this.playlistList.innerHTML = parts.join('');
     }
   }
 }

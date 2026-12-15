@@ -644,11 +644,15 @@ class DailyWorkspaceApp {
 
   _updateSpotifySettingsUi() {
     const connected = this.spotify.isConnected();
-    const needsAudioScope = connected && !this.spotify.hasStreamingScope();
+    const needsUpgrade = this.spotify.needsScopeUpgrade();
     const connectBtn = document.getElementById('setting-spotify-connect');
     if (connectBtn) {
-      connectBtn.classList.toggle('hidden', connected && !needsAudioScope);
-      connectBtn.textContent = needsAudioScope ? 'Enable Browser Audio' : 'Connect Spotify';
+      connectBtn.classList.toggle('hidden', connected && !needsUpgrade);
+      connectBtn.textContent = !connected
+        ? 'Connect Spotify'
+        : !this.spotify.hasStreamingScope()
+          ? 'Enable Browser Audio'
+          : 'Sync Liked Songs';
     }
     document.getElementById('setting-spotify-disconnect')?.classList.toggle('hidden', !connected);
     const status = document.getElementById('setting-spotify-status');
