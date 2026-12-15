@@ -644,11 +644,16 @@ class DailyWorkspaceApp {
 
   _updateSpotifySettingsUi() {
     const connected = this.spotify.isConnected();
-    document.getElementById('setting-spotify-connect')?.classList.toggle('hidden', connected);
+    const needsAudioScope = connected && !this.spotify.hasStreamingScope();
+    const connectBtn = document.getElementById('setting-spotify-connect');
+    if (connectBtn) {
+      connectBtn.classList.toggle('hidden', connected && !needsAudioScope);
+      connectBtn.textContent = needsAudioScope ? 'Enable Browser Audio' : 'Connect Spotify';
+    }
     document.getElementById('setting-spotify-disconnect')?.classList.toggle('hidden', !connected);
     const status = document.getElementById('setting-spotify-status');
     if (status) {
-      status.textContent = connected ? 'Connected to Spotify Web API' : 'Not connected (using Demo Player)';
+      status.textContent = this.spotify.getStatusSummary();
     }
   }
 

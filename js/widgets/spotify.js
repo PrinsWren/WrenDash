@@ -2,7 +2,13 @@ import { escapeHtml, loadJSON, saveJSON, showToast } from '../utils.js';
 
 const TOKEN_KEY = 'daily_hub_spotify_token_v2';
 const PKCE_VERIFIER_KEY = 'daily_hub_spotify_pkce_verifier';
+const VOLUME_KEY = 'daily_hub_spotify_volume_v1';
+const SDK_SCRIPT_URL = 'https://sdk.scdn.co/spotify-player.js';
+
 const SCOPES = [
+  'streaming',
+  'user-read-email',
+  'user-read-private',
   'user-read-playback-state',
   'user-modify-playback-state',
   'user-read-currently-playing',
@@ -72,6 +78,16 @@ async function sha256Base64Url(plain) {
     .replace(/=+$/, '');
 }
 
+function clampVolume(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0.7;
+  return Math.max(0, Math.min(1, n));
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class SpotifyController {
   constructor({ getClientId, openSettings, onAuthChange }) {
     this.getClientId = getClientId;
@@ -79,14 +95,32 @@ export class SpotifyController {
     this.onAuthChange = onAuthChange;
 
     this.tokenData = loadJSON(TOKEN_KEY, null);
+    const savedVol = loadJSON(VOLUME_KEY, 0.7);
+    this.volume = clampVolume(savedVol);
+    this.lastNonZeroVolume = this.volume > 0 ? this.volume : 0.7;
+    this.muted = this.volume === 0;
+
     this.isPlaying = false;
     this.shuffle = false;
     this.trackTitle = DEMO_PLAYLISTS[0].tracks[0].title;
     this.trackArtist = DEMO_PLAYLISTS[0].tracks[0].artist;
     this.playlists = DEMO_PLAYLISTS;
+    this.hasLivePlaylists = false;
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.pollTimer = null;
+    this.remoteVolTimer = null;
+
+    // Spotify Web Playback SDK state
+    this.player = null;
+    this.deviceId = null;
+    this.sdkReady = false;
+    this.sdkStatus = 'idle'; // 'idle' | 'connecting' | 'ready' | 'offline' | 'premium_required' | 'error'
+    this.sdkError = null;
+    this.isLocalActive = false;
+    this.hasRemotePlayback = false;
+    this._sdkLoadPromise = null;
+    this._sdkReadyWaiters = [];
 
     this.dotEl = document.getElementById('spotify-status-dot');
     this.titleEl = document.getElementById('spotify-track-title');
@@ -97,15 +131,21 @@ export class SpotifyController {
     this.iconPlay = document.getElementById('sp-icon-play');
     this.iconPause = document.getElementById('sp-icon-pause');
     this.nextBtn = document.getElementById('sp-next-btn');
+    this.volumeBtn = document.getElementById('sp-volume-btn');
+    this.iconVolOn = document.getElementById('sp-icon-vol-on');
+    this.iconVolOff = document.getElementById('sp-icon-vol-off');
+    this.volumeSlider = document.getElementById('sp-volume-slider');
     this.playlistBtn = document.getElementById('sp-playlist-btn');
     this.playlistLabel = document.getElementById('sp-playlist-label');
     this.playlistMenu = document.getElementById('sp-playlist-menu');
     this.playlistList = document.getElementById('sp-playlist-list');
+    this.transferHereBtn = document.getElementById('sp-transfer-here');
     this.connectInlineBtn = document.getElementById('sp-connect-inline');
     this.connectQuickBtn = document.getElementById('sp-connect-quick');
 
     this._bindControls();
     this._listenPopupAuth();
+    window.addEventListener('beforeunload', () => this._destroyWebPlayer());
     this.render();
   }
 
@@ -115,8 +155,12 @@ export class SpotifyController {
       if (e.data?.type === 'DAILY_HUB_SPOTIFY_AUTH_DONE') {
         this.tokenData = loadJSON(TOKEN_KEY, null);
         if (this.isConnected()) {
+          this._destroyWebPlayer();
           await this.syncLive();
           this._startPolling();
+          if (this.hasStreamingScope()) {
+            this._initWebPlayer();
+          }
           this.onAuthChange?.(true);
           this.render();
           showToast('Connected to Spotify!');
@@ -132,6 +176,31 @@ export class SpotifyController {
 
   isConnected() {
     return Boolean(this.tokenData?.access_token);
+  }
+
+  hasStreamingScope() {
+    const scopeStr = this.tokenData?.scope || '';
+    return scopeStr.split(/\s+/).includes('streaming');
+  }
+
+  getStatusSummary() {
+    if (!this.isConnected()) return 'Not connected (using Demo Player)';
+    if (!this.hasStreamingScope()) {
+      return 'Connected (remote only) — click Enable Browser Audio to play directly in WrenDash';
+    }
+    if (this.sdkStatus === 'premium_required') {
+      return 'Connected — In-browser playback requires Spotify Premium (controlling external Spotify app)';
+    }
+    if (this.sdkReady) {
+      return this.isLocalActive
+        ? 'Connected — Playing directly in WrenDash'
+        : 'Connected — WrenDash browser player ready';
+    }
+    if (this.sdkStatus === 'connecting') return 'Connected — Starting WrenDash browser player…';
+    if (this.sdkStatus === 'error') {
+      return `Connected (remote control) — Web player error: ${this.sdkError || 'unavailable'}`;
+    }
+    return 'Connected to Spotify Web API';
   }
 
   async init() {
@@ -163,6 +232,9 @@ export class SpotifyController {
     if (this.isConnected()) {
       await this.syncLive();
       this._startPolling();
+      if (this.hasStreamingScope()) {
+        this._initWebPlayer();
+      }
     }
     this.onAuthChange?.(this.isConnected());
     this.render();
@@ -173,6 +245,12 @@ export class SpotifyController {
     this.nextBtn?.addEventListener('click', () => this.skipNext());
     this.prevBtn?.addEventListener('click', () => this.skipPrev());
     this.shuffleBtn?.addEventListener('click', () => this.toggleShuffle());
+
+    this.volumeBtn?.addEventListener('click', () => this.toggleMute());
+    this.volumeSlider?.addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      this.setVolume(pct / 100);
+    });
 
     this.playlistBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -188,6 +266,12 @@ export class SpotifyController {
       }
     });
 
+    this.transferHereBtn?.addEventListener('click', async () => {
+      this.playlistMenu?.classList.add('hidden');
+      this.playlistBtn?.setAttribute('aria-expanded', 'false');
+      await this.transferToBrowser();
+    });
+
     this.playlistList?.addEventListener('click', async (e) => {
       const item = e.target.closest('button[data-playlist-id]');
       if (!item) return;
@@ -199,7 +283,7 @@ export class SpotifyController {
 
     this.connectInlineBtn?.addEventListener('click', () => {
       this.playlistMenu?.classList.add('hidden');
-      if (this.isConnected()) {
+      if (this.isConnected() && this.hasStreamingScope()) {
         this.disconnect();
       } else {
         this.connect();
@@ -242,6 +326,7 @@ export class SpotifyController {
   }
 
   disconnect() {
+    this._destroyWebPlayer();
     this.tokenData = null;
     localStorage.removeItem(TOKEN_KEY);
     if (this.pollTimer) {
@@ -249,15 +334,285 @@ export class SpotifyController {
       this.pollTimer = null;
     }
     this.playlists = DEMO_PLAYLISTS;
+    this.hasLivePlaylists = false;
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.isPlaying = false;
+    this.hasRemotePlayback = false;
     this.trackTitle = DEMO_PLAYLISTS[0].tracks[0].title;
     this.trackArtist = DEMO_PLAYLISTS[0].tracks[0].artist;
     this.onAuthChange?.(false);
     this.render();
     showToast('Disconnected Spotify');
   }
+
+  // --------------------------------------------------------------------------
+  // Spotify Web Playback SDK (In-Browser Audio Streaming)
+  // --------------------------------------------------------------------------
+
+  _loadSdk() {
+    if (window.Spotify?.Player) return Promise.resolve();
+    if (this._sdkLoadPromise) return this._sdkLoadPromise;
+
+    this._sdkLoadPromise = new Promise((resolve, reject) => {
+      const prev = window.onSpotifyWebPlaybackSDKReady;
+      window.onSpotifyWebPlaybackSDKReady = () => {
+        try {
+          prev?.();
+        } catch {
+          // ignore
+        }
+        resolve();
+      };
+
+      if (!document.querySelector(`script[src="${SDK_SCRIPT_URL}"]`)) {
+        const script = document.createElement('script');
+        script.src = SDK_SCRIPT_URL;
+        script.async = true;
+        script.onerror = () => {
+          this._sdkLoadPromise = null;
+          reject(new Error('Failed to load Spotify Web Playback SDK'));
+        };
+        document.head.appendChild(script);
+      }
+    });
+
+    return this._sdkLoadPromise;
+  }
+
+  _resolveSdkWaiters(deviceId) {
+    const waiters = this._sdkReadyWaiters.splice(0);
+    waiters.forEach((fn) => fn(deviceId));
+  }
+
+  async _initWebPlayer() {
+    if (this.player || this.sdkStatus === 'connecting' || !this.isConnected() || !this.hasStreamingScope()) {
+      return;
+    }
+
+    this.sdkStatus = 'connecting';
+    this.sdkError = null;
+    this.onAuthChange?.(true);
+    this.render();
+
+    try {
+      await this._loadSdk();
+      if (!this.isConnected() || !this.hasStreamingScope()) return;
+
+      const player = new window.Spotify.Player({
+        name: 'WrenDash',
+        getOAuthToken: async (cb) => {
+          const token = await this._ensureFreshToken();
+          if (token) cb(token);
+        },
+        volume: this.muted ? 0 : this.volume,
+      });
+
+      this.player = player;
+
+      player.addListener('ready', ({ device_id }) => {
+        this.deviceId = device_id;
+        this.sdkReady = true;
+        this.sdkStatus = 'ready';
+        this.sdkError = null;
+        this._resolveSdkWaiters(device_id);
+        if (!this.isPlaying && !this.hasRemotePlayback) {
+          this.trackTitle = 'WrenDash Player';
+          this.trackArtist = 'Ready · Play in browser';
+        }
+        this.onAuthChange?.(true);
+        this.render();
+      });
+
+      player.addListener('not_ready', ({ device_id }) => {
+        if (this.deviceId === device_id) {
+          this.sdkReady = false;
+          this.isLocalActive = false;
+          this.sdkStatus = 'offline';
+          this.onAuthChange?.(true);
+          this.render();
+        }
+      });
+
+      player.addListener('player_state_changed', (state) => {
+        if (!state) {
+          this.isLocalActive = false;
+          this._fetchPlaybackState();
+          return;
+        }
+        this.isLocalActive = true;
+        this.hasRemotePlayback = false;
+        this.isPlaying = !state.paused;
+        this.shuffle = Boolean(state.shuffle);
+        const track = state.track_window?.current_track;
+        if (track) {
+          this.trackTitle = track.name || 'Playing';
+          this.trackArtist = (track.artists || []).map((a) => a.name).join(', ') || '';
+        }
+        if (state.context?.uri) {
+          const matched = this.playlists.find((p) => p.uri === state.context.uri);
+          if (matched) this.activePlaylistId = matched.id;
+        }
+        this.onAuthChange?.(true);
+        this.render();
+      });
+
+      player.addListener('initialization_error', ({ message }) => {
+        console.warn('Spotify Web Playback init error:', message);
+        this.sdkStatus = 'error';
+        this.sdkError = message;
+        this._resolveSdkWaiters(null);
+        this.onAuthChange?.(true);
+        this.render();
+      });
+
+      player.addListener('authentication_error', ({ message }) => {
+        console.warn('Spotify Web Playback auth error:', message);
+        this.sdkStatus = 'error';
+        this.sdkError = message;
+        this._resolveSdkWaiters(null);
+        this.onAuthChange?.(true);
+        this.render();
+      });
+
+      player.addListener('account_error', ({ message }) => {
+        console.warn('Spotify Web Playback account error:', message);
+        this.sdkStatus = 'premium_required';
+        this.sdkError = message || 'Spotify Premium required';
+        this._resolveSdkWaiters(null);
+        this.onAuthChange?.(true);
+        this.render();
+      });
+
+      player.addListener('playback_error', ({ message }) => {
+        console.warn('Spotify Web Playback error:', message);
+        showToast(`Spotify player: ${message}`);
+      });
+
+      const connected = await player.connect();
+      if (!connected) {
+        this.sdkStatus = 'error';
+        this.sdkError = 'Could not connect browser player';
+        this._resolveSdkWaiters(null);
+        this.onAuthChange?.(true);
+        this.render();
+      }
+    } catch (err) {
+      console.warn('Spotify Web Playback SDK setup failed:', err.message);
+      this.sdkStatus = 'error';
+      this.sdkError = err.message;
+      this._resolveSdkWaiters(null);
+      this.onAuthChange?.(true);
+      this.render();
+    }
+  }
+
+  _destroyWebPlayer() {
+    if (this.player) {
+      try {
+        this.player.disconnect();
+      } catch {
+        // ignore
+      }
+      this.player = null;
+    }
+    this.deviceId = null;
+    this.sdkReady = false;
+    this.isLocalActive = false;
+    this.sdkStatus = 'idle';
+    this.sdkError = null;
+    this._resolveSdkWaiters(null);
+  }
+
+  _activateBrowserAudio() {
+    // Must be called directly inside a user click gesture before async network awaits
+    if (this.player?.activateElement) {
+      try {
+        this.player.activateElement();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async _ensureSdkDeviceId(timeoutMs = 4500) {
+    if (this.sdkReady && this.deviceId) return this.deviceId;
+    if (!this.isConnected() || !this.hasStreamingScope()) return null;
+    if (this.sdkStatus === 'premium_required' || this.sdkStatus === 'error') return null;
+
+    if (!this.player && this.sdkStatus !== 'connecting') {
+      this._initWebPlayer();
+    }
+
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (id) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(id);
+      };
+      const timer = setTimeout(() => finish(this.sdkReady ? this.deviceId : null), timeoutMs);
+      this._sdkReadyWaiters.push(finish);
+    });
+  }
+
+  async _playOnDevice(deviceId, body = null) {
+    const endpoint = `/me/player/play?device_id=${encodeURIComponent(deviceId)}`;
+    const opts = {
+      method: 'PUT',
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    };
+
+    try {
+      await this._api(endpoint, opts);
+      return;
+    } catch (err) {
+      // Newly registered SDK devices occasionally need an explicit transfer first
+      if (err.status === 404) {
+        await this._api('/me/player', {
+          method: 'PUT',
+          body: JSON.stringify({ device_ids: [deviceId], play: false }),
+        });
+        await waitMs(350);
+        await this._api(endpoint, opts);
+        return;
+      }
+      throw err;
+    }
+  }
+
+  async transferToBrowser() {
+    this._activateBrowserAudio();
+    const deviceId = await this._ensureSdkDeviceId();
+    if (!deviceId) {
+      if (!this.hasStreamingScope()) {
+        showToast("Click 'Enable Audio' in the Spotify bar to play directly in WrenDash.");
+      } else if (this.sdkStatus === 'premium_required') {
+        showToast('In-browser Spotify playback requires Spotify Premium.');
+      } else {
+        showToast('WrenDash browser player is not ready yet.');
+      }
+      return;
+    }
+
+    try {
+      await this._api('/me/player', {
+        method: 'PUT',
+        body: JSON.stringify({ device_ids: [deviceId], play: true }),
+      });
+      this.isLocalActive = true;
+      this.isPlaying = true;
+      this.render();
+      showToast('Switched playback to WrenDash');
+    } catch (err) {
+      showToast(`Spotify: ${err.message}`);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // OAuth PKCE & Spotify Web API
+  // --------------------------------------------------------------------------
 
   async _exchangeCodeForToken(code) {
     const clientId = this.getClientId?.()?.trim();
@@ -293,6 +648,7 @@ export class SpotifyController {
     this.tokenData = {
       access_token: json.access_token,
       refresh_token: json.refresh_token || this.tokenData?.refresh_token,
+      scope: json.scope || this.tokenData?.scope || '',
       expires_at: Date.now() + Number(json.expires_in || 3600) * 1000,
     };
     saveJSON(TOKEN_KEY, this.tokenData);
@@ -379,6 +735,7 @@ export class SpotifyController {
       }));
       if (items.length) {
         this.playlists = items;
+        this.hasLivePlaylists = true;
         if (!this.playlists.some((p) => p.id === this.activePlaylistId)) {
           this.activePlaylistId = items[0].id;
         }
@@ -393,12 +750,32 @@ export class SpotifyController {
     try {
       const state = await this._api('/me/player');
       if (!state) {
+        if (this.isLocalActive) return;
+        this.hasRemotePlayback = false;
         this.isPlaying = false;
-        this.trackTitle = 'No active device';
-        this.trackArtist = 'Open Spotify app to play';
+        if (this.sdkReady) {
+          this.trackTitle = 'WrenDash Player';
+          this.trackArtist = 'Ready · Play in browser';
+        } else if (this.sdkStatus === 'connecting') {
+          this.trackTitle = 'WrenDash Player';
+          this.trackArtist = 'Starting web player…';
+        } else if (this.sdkStatus === 'premium_required') {
+          this.trackTitle = 'No active device';
+          this.trackArtist = 'Web playback needs Premium';
+        } else if (this.isConnected() && !this.hasStreamingScope()) {
+          this.trackTitle = 'Enable browser audio';
+          this.trackArtist = 'Click Enable Audio →';
+        } else {
+          this.trackTitle = 'No active device';
+          this.trackArtist = 'Open Spotify app to play';
+        }
         this.render();
         return;
       }
+
+      const activeOnThisBrowser = Boolean(this.deviceId && state.device?.id === this.deviceId);
+      this.isLocalActive = activeOnThisBrowser;
+      this.hasRemotePlayback = !activeOnThisBrowser && Boolean(state.item || state.device?.id);
       this.isPlaying = Boolean(state.is_playing);
       this.shuffle = Boolean(state.shuffle_state);
       if (state.item) {
@@ -409,83 +786,181 @@ export class SpotifyController {
         const matched = this.playlists.find((p) => p.uri === state.context.uri);
         if (matched) this.activePlaylistId = matched.id;
       }
+      this.onAuthChange?.(true);
       this.render();
     } catch (err) {
       console.warn('Spotify player state error:', err.message);
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Playback & Volume Controls
+  // --------------------------------------------------------------------------
+
+  setVolume(vol) {
+    const next = clampVolume(vol);
+    this.volume = next;
+    this.muted = next === 0;
+    if (next > 0) this.lastNonZeroVolume = next;
+    saveJSON(VOLUME_KEY, this.volume);
+
+    if (this.player && this.sdkReady) {
+      this.player.setVolume(next).catch(() => {});
+    } else if (this.isConnected() && this.hasRemotePlayback) {
+      clearTimeout(this.remoteVolTimer);
+      this.remoteVolTimer = setTimeout(() => {
+        const pct = Math.round(this.volume * 100);
+        this._api(`/me/player/volume?volume_percent=${pct}`, { method: 'PUT' }).catch(() => {});
+      }, 250);
+    }
+    this.render();
+  }
+
+  toggleMute() {
+    if (this.muted || this.volume === 0) {
+      this.setVolume(this.lastNonZeroVolume || 0.7);
+    } else {
+      this.lastNonZeroVolume = this.volume;
+      this.setVolume(0);
+    }
+  }
+
   async togglePlayPause() {
-    if (this.isConnected()) {
-      try {
-        if (this.isPlaying) {
-          await this._api('/me/player/pause', { method: 'PUT' });
-          this.isPlaying = false;
-        } else {
-          await this._api('/me/player/play', { method: 'PUT' });
-          this.isPlaying = true;
-        }
-        this.render();
-        setTimeout(() => this._fetchPlaybackState(), 500);
-      } catch (err) {
-        showToast(`Spotify: ${err.message}`);
-      }
+    if (!this.isConnected()) {
+      this.isPlaying = !this.isPlaying;
+      this.render();
       return;
     }
 
-    this.isPlaying = !this.isPlaying;
-    this.render();
+    this._activateBrowserAudio();
+
+    try {
+      // 1. If WrenDash browser player already has a track loaded, toggle instantly via SDK
+      if (this.player && this.sdkReady) {
+        const localState = await this.player.getCurrentState();
+        if (localState?.track_window?.current_track) {
+          await this.player.togglePlay();
+          return;
+        }
+      }
+
+      // 2. If another Spotify device is currently playing and user clicks Pause, pause it
+      if (this.isPlaying) {
+        await this._api('/me/player/pause', { method: 'PUT' });
+        this.isPlaying = false;
+        this.render();
+        setTimeout(() => this._fetchPlaybackState(), 500);
+        return;
+      }
+
+      // 3. Starting playback: play directly through WrenDash browser player whenever available
+      const deviceId = await this._ensureSdkDeviceId();
+      if (deviceId) {
+        if (this.hasRemotePlayback) {
+          await this._api('/me/player', {
+            method: 'PUT',
+            body: JSON.stringify({ device_ids: [deviceId], play: true }),
+          });
+        } else {
+          if (!this.hasLivePlaylists) await this._fetchPlaylists();
+          const pl = this.hasLivePlaylists
+            ? this.playlists.find((p) => p.id === this.activePlaylistId) || this.playlists[0]
+            : null;
+          if (pl?.uri) {
+            await this._playOnDevice(deviceId, { context_uri: pl.uri });
+          } else {
+            await this._playOnDevice(deviceId);
+          }
+        }
+        this.isLocalActive = true;
+        this.isPlaying = true;
+        this.render();
+        setTimeout(() => this._fetchPlaybackState(), 800);
+        return;
+      }
+
+      // 4. Fallback to external Spotify Connect device
+      await this._api('/me/player/play', { method: 'PUT' });
+      this.isPlaying = true;
+      this.render();
+      setTimeout(() => this._fetchPlaybackState(), 500);
+    } catch (err) {
+      if (err.status === 404 && !this.hasStreamingScope()) {
+        showToast("Click 'Enable Audio' in the Spotify bar to play directly in WrenDash.");
+      } else {
+        showToast(`Spotify: ${err.message}`);
+      }
+    }
   }
 
   async skipNext() {
-    if (this.isConnected()) {
-      try {
-        await this._api('/me/player/next', { method: 'POST' });
-        setTimeout(() => this._fetchPlaybackState(), 500);
-      } catch (err) {
-        showToast(`Spotify: ${err.message}`);
-      }
+    if (!this.isConnected()) {
+      const pl = this.playlists.find((p) => p.id === this.activePlaylistId) || DEMO_PLAYLISTS[0];
+      const tracks = pl.tracks || [];
+      if (!tracks.length) return;
+      this.demoTrackIdx = this.shuffle
+        ? Math.floor(Math.random() * tracks.length)
+        : (this.demoTrackIdx + 1) % tracks.length;
+      this.trackTitle = tracks[this.demoTrackIdx].title;
+      this.trackArtist = tracks[this.demoTrackIdx].artist;
+      this.isPlaying = true;
+      this.render();
       return;
     }
 
-    const pl = this.playlists.find((p) => p.id === this.activePlaylistId) || DEMO_PLAYLISTS[0];
-    const tracks = pl.tracks || [];
-    if (!tracks.length) return;
-    this.demoTrackIdx = this.shuffle
-      ? Math.floor(Math.random() * tracks.length)
-      : (this.demoTrackIdx + 1) % tracks.length;
-    this.trackTitle = tracks[this.demoTrackIdx].title;
-    this.trackArtist = tracks[this.demoTrackIdx].artist;
-    this.isPlaying = true;
-    this.render();
+    this._activateBrowserAudio();
+    try {
+      if (this.isLocalActive && this.player && this.sdkReady) {
+        await this.player.nextTrack();
+        return;
+      }
+      const qs = this.deviceId && this.sdkReady && !this.hasRemotePlayback
+        ? `?device_id=${encodeURIComponent(this.deviceId)}`
+        : '';
+      await this._api(`/me/player/next${qs}`, { method: 'POST' });
+      setTimeout(() => this._fetchPlaybackState(), 500);
+    } catch (err) {
+      showToast(`Spotify: ${err.message}`);
+    }
   }
 
   async skipPrev() {
-    if (this.isConnected()) {
-      try {
-        await this._api('/me/player/previous', { method: 'POST' });
-        setTimeout(() => this._fetchPlaybackState(), 500);
-      } catch (err) {
-        showToast(`Spotify: ${err.message}`);
-      }
+    if (!this.isConnected()) {
+      const pl = this.playlists.find((p) => p.id === this.activePlaylistId) || DEMO_PLAYLISTS[0];
+      const tracks = pl.tracks || [];
+      if (!tracks.length) return;
+      this.demoTrackIdx = (this.demoTrackIdx - 1 + tracks.length) % tracks.length;
+      this.trackTitle = tracks[this.demoTrackIdx].title;
+      this.trackArtist = tracks[this.demoTrackIdx].artist;
+      this.isPlaying = true;
+      this.render();
       return;
     }
 
-    const pl = this.playlists.find((p) => p.id === this.activePlaylistId) || DEMO_PLAYLISTS[0];
-    const tracks = pl.tracks || [];
-    if (!tracks.length) return;
-    this.demoTrackIdx = (this.demoTrackIdx - 1 + tracks.length) % tracks.length;
-    this.trackTitle = tracks[this.demoTrackIdx].title;
-    this.trackArtist = tracks[this.demoTrackIdx].artist;
-    this.isPlaying = true;
-    this.render();
+    this._activateBrowserAudio();
+    try {
+      if (this.isLocalActive && this.player && this.sdkReady) {
+        await this.player.previousTrack();
+        return;
+      }
+      const qs = this.deviceId && this.sdkReady && !this.hasRemotePlayback
+        ? `?device_id=${encodeURIComponent(this.deviceId)}`
+        : '';
+      await this._api(`/me/player/previous${qs}`, { method: 'POST' });
+      setTimeout(() => this._fetchPlaybackState(), 500);
+    } catch (err) {
+      showToast(`Spotify: ${err.message}`);
+    }
   }
 
   async toggleShuffle() {
     const next = !this.shuffle;
     if (this.isConnected()) {
       try {
-        await this._api(`/me/player/shuffle?state=${next}`, { method: 'PUT' });
+        const qs = this.deviceId && this.sdkReady && (this.isLocalActive || !this.hasRemotePlayback)
+          ? `&device_id=${encodeURIComponent(this.deviceId)}`
+          : '';
+        await this._api(`/me/player/shuffle?state=${next}${qs}`, { method: 'PUT' });
         this.shuffle = next;
         this.render();
         showToast(`Shuffle ${next ? 'ON' : 'OFF'}`);
@@ -503,31 +978,47 @@ export class SpotifyController {
   async selectPlaylist(playlist) {
     this.activePlaylistId = playlist.id;
 
-    if (this.isConnected()) {
-      try {
-        await this._api('/me/player/play', {
-          method: 'PUT',
-          body: JSON.stringify({ context_uri: playlist.uri }),
-        });
-        this.isPlaying = true;
-        this.render();
-        showToast(`Playing "${playlist.name}"`);
-        setTimeout(() => this._fetchPlaybackState(), 600);
-      } catch (err) {
-        showToast(`Spotify: ${err.message}`);
+    if (!this.isConnected()) {
+      this.demoTrackIdx = 0;
+      const first = playlist.tracks?.[0];
+      if (first) {
+        this.trackTitle = first.title;
+        this.trackArtist = first.artist;
       }
+      this.isPlaying = true;
+      this.render();
+      showToast(`Switched playlist to "${playlist.name}" (Demo)`);
       return;
     }
 
-    this.demoTrackIdx = 0;
-    const first = playlist.tracks?.[0];
-    if (first) {
-      this.trackTitle = first.title;
-      this.trackArtist = first.artist;
+    this._activateBrowserAudio();
+    try {
+      const deviceId = await this._ensureSdkDeviceId();
+      if (deviceId) {
+        await this._playOnDevice(deviceId, { context_uri: playlist.uri });
+        this.isLocalActive = true;
+        this.isPlaying = true;
+        this.render();
+        showToast(`Playing "${playlist.name}" in WrenDash`);
+        setTimeout(() => this._fetchPlaybackState(), 800);
+        return;
+      }
+
+      await this._api('/me/player/play', {
+        method: 'PUT',
+        body: JSON.stringify({ context_uri: playlist.uri }),
+      });
+      this.isPlaying = true;
+      this.render();
+      showToast(`Playing "${playlist.name}"`);
+      setTimeout(() => this._fetchPlaybackState(), 600);
+    } catch (err) {
+      if (err.status === 404 && !this.hasStreamingScope()) {
+        showToast("Click 'Enable Audio' in the Spotify bar to play directly in WrenDash.");
+      } else {
+        showToast(`Spotify: ${err.message}`);
+      }
     }
-    this.isPlaying = true;
-    this.render();
-    showToast(`Switched playlist to "${playlist.name}" (Demo)`);
   }
 
   render() {
@@ -536,6 +1027,9 @@ export class SpotifyController {
       this.artistEl.textContent = this.isConnected() ? this.trackArtist : `${this.trackArtist} · Demo`;
     }
     this.dotEl?.classList.toggle('playing', this.isPlaying);
+    if (this.dotEl) {
+      this.dotEl.title = this.getStatusSummary();
+    }
     this.iconPlay?.classList.toggle('hidden', this.isPlaying);
     this.iconPause?.classList.toggle('hidden', !this.isPlaying);
 
@@ -545,15 +1039,41 @@ export class SpotifyController {
       this.shuffleBtn.title = `Shuffle: ${this.shuffle ? 'ON' : 'OFF'}`;
     }
 
+    const isMuted = this.muted || this.volume === 0;
+    this.iconVolOn?.classList.toggle('hidden', isMuted);
+    this.iconVolOff?.classList.toggle('hidden', !isMuted);
+    if (this.volumeSlider) {
+      const pct = String(Math.round(this.volume * 100));
+      if (this.volumeSlider.value !== pct) this.volumeSlider.value = pct;
+    }
+
     const activePl = this.playlists.find((p) => p.id === this.activePlaylistId);
     if (this.playlistLabel) {
       this.playlistLabel.textContent = activePl ? activePl.name : 'Playlists';
     }
 
+    const connected = this.isConnected();
+    const needsAudioUpgrade = connected && !this.hasStreamingScope();
+
     if (this.connectInlineBtn) {
-      this.connectInlineBtn.textContent = this.isConnected() ? 'Disconnect' : 'Connect Spotify';
+      this.connectInlineBtn.textContent = !connected
+        ? 'Connect Spotify'
+        : needsAudioUpgrade
+          ? 'Enable Browser Audio'
+          : 'Disconnect';
     }
-    this.connectQuickBtn?.classList.toggle('hidden', this.isConnected());
+    if (this.connectQuickBtn) {
+      this.connectQuickBtn.classList.toggle('hidden', connected && !needsAudioUpgrade);
+      this.connectQuickBtn.textContent = needsAudioUpgrade ? 'Enable Audio' : 'Connect';
+      this.connectQuickBtn.title = needsAudioUpgrade
+        ? 'Reconnect Spotify once to play music directly inside WrenDash'
+        : 'Click to log in to your Spotify account';
+    }
+
+    if (this.transferHereBtn) {
+      const showTransfer = connected && this.sdkReady && !this.isLocalActive && this.hasRemotePlayback;
+      this.transferHereBtn.classList.toggle('hidden', !showTransfer);
+    }
 
     if (this.playlistList) {
       this.playlistList.innerHTML = this.playlists

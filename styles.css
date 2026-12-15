@@ -289,6 +289,47 @@ code {
 }
 .sp-btn.sp-play:hover { filter: brightness(1.1); color: #052e16; }
 
+.spotify-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+}
+.sp-vol-btn {
+  width: 22px;
+  height: 22px;
+}
+.sp-vol-slider {
+  width: 52px;
+  height: 4px;
+  accent-color: var(--c-spotify);
+  cursor: pointer;
+  margin: 0;
+}
+
+.sp-transfer-btn {
+  width: calc(100% - 12px);
+  margin: 4px 6px 2px;
+  padding: 6px 9px;
+  border: 1px solid rgba(29, 185, 84, 0.35);
+  border-radius: 7px;
+  background: rgba(29, 185, 84, 0.12);
+  color: #4ade80;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.sp-transfer-btn:hover {
+  background: rgba(29, 185, 84, 0.24);
+  border-color: var(--c-spotify);
+}
+[data-theme="light"] .sp-transfer-btn {
+  color: #15803d;
+}
+
 .spotify-dropdown-wrap {
   position: relative;
 }
