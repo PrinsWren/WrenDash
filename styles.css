@@ -85,7 +85,8 @@ html[data-theme="light"] {
 html, body {
   margin: 0;
   padding: 0;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
   background: var(--bg-page);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -109,21 +110,25 @@ code {
 .icon-sm { width: 14px; height: 14px; flex-shrink: 0; }
 .icon-xs { width: 12px; height: 12px; flex-shrink: 0; }
 
-/* Workspace Shell — Full Screen Width */
+/* Workspace Shell — Full Screen Viewport (Zero Outer Scroll on Desktop) */
 .workspace-shell {
   width: 100%;
   max-width: none;
   margin: 0;
-  padding: 10px 14px 24px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  overflow: hidden;
 }
 
 /* ==========================================================================
    Top Bar & Spotify Top-Right Mini-Controller
    ========================================================================== */
 .topbar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -727,9 +732,11 @@ code {
    Main Split: Full Google Calendar (Left) + Side Tasks/Mail Panel (Right)
    ========================================================================== */
 .main-split {
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 400px);
-  gap: 12px;
+  gap: 10px;
   align-items: stretch;
 }
 .main-split.sidebar-hidden {
@@ -746,9 +753,9 @@ code {
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  min-height: 600px;
-  height: calc(100vh - 210px);
-  max-height: 780px;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
   overflow: hidden;
 }
 
@@ -1239,11 +1246,11 @@ code {
 .right-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
-  max-height: 780px;
-  height: calc(100vh - 210px);
-  min-height: 600px;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
 }
 
 .side-panel {
@@ -1694,19 +1701,31 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
    Bottom Wide Gmail Window (Authentic 4-Tab Inbox + Reader)
    ========================================================================== */
 .gmail-window {
+  flex: 0 0 clamp(220px, 28vh, 340px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
+.gmail-window.collapsed {
+  flex: 0 0 auto !important;
+}
 
 .gmail-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: 0 !important;
   gap: 0 !important;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .gmail-tabs {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-bottom: 1px solid var(--border);
@@ -1717,7 +1736,7 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 16px;
+  padding: 8px 14px;
   border: none;
   border-bottom: 3px solid transparent;
   background: transparent;
@@ -1783,9 +1802,12 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
 }
 
 .gmail-workspace {
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: 1fr;
-  height: 390px;
+  height: auto;
+  overflow: hidden;
 }
 .gmail-workspace.reading {
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
@@ -2698,7 +2720,18 @@ html[data-theme="light"] .cal-label-pill.active {
 
 /* Responsive */
 @media (max-width: 1060px) {
+  html, body {
+    height: auto;
+    overflow: auto;
+  }
+  .workspace-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    padding-bottom: 20px;
+  }
   .main-split {
+    flex: none;
     grid-template-columns: 1fr;
   }
   .calendar-panel {
@@ -2711,6 +2744,12 @@ html[data-theme="light"] .cal-label-pill.active {
   }
   .right-sidebar .side-panel {
     max-height: 380px;
+  }
+  .gmail-window {
+    flex: none;
+  }
+  .gmail-workspace {
+    height: 390px;
   }
   .gmail-workspace.reading {
     grid-template-columns: 1fr;
