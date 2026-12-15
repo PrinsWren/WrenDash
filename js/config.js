@@ -14,5 +14,5 @@ export const APP_CONFIG = {
 
   // Spotify Developer Dashboard -> App Client ID (uses OAuth 2.0 PKCE, no secret)
   // Redirect URI: https://dash.wren.be/
-  SPOTIFY_CLIENT_ID: '',
+  SPOTIFY_CLIENT_ID: '6f107c3cbb8c46a88b758741abfe6da3',
 };

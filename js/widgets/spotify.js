@@ -371,11 +371,11 @@ export class SpotifyController {
   async _fetchPlaylists() {
     try {
       const data = await this._api('/me/playlists?limit=50');
-      const items = (data?.items || []).map((p) => ({
+      const items = (data?.items || []).filter(Boolean).map((p) => ({
         id: p.id,
         name: p.name,
         uri: p.uri,
-        trackCount: p.tracks?.total ?? 0,
+        trackCount: p.tracks?.total ?? p.items?.total ?? 0,
       }));
       if (items.length) {
         this.playlists = items;
