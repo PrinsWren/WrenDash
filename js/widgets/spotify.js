@@ -4,6 +4,7 @@ const TOKEN_KEY = 'daily_hub_spotify_token_v2';
 const PKCE_VERIFIER_KEY = 'daily_hub_spotify_pkce_verifier';
 const VOLUME_KEY = 'daily_hub_spotify_volume_v1';
 const PINNED_KEY = 'daily_hub_spotify_pinned_v1';
+const CUSTOM_PLAYLISTS_KEY = 'daily_hub_spotify_custom_playlists_v1';
 const LIKED_SONGS_ID = 'liked-songs';
 const SDK_SCRIPT_URL = 'https://sdk.scdn.co/spotify-player.js';
 
@@ -12,6 +13,7 @@ const SCOPES = [
   'user-read-email',
   'user-read-private',
   'user-library-read',
+  'user-library-modify',
   'user-read-playback-state',
   'user-modify-playback-state',
   'user-read-currently-playing',
@@ -100,6 +102,37 @@ function shuffleArray(arr) {
   return copy;
 }
 
+function parseSpotifyPlaylistInput(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const uriMatch = text.match(/spotify:playlist:([A-Za-z0-9]+)/i);
+  if (uriMatch) {
+    return { id: uriMatch[1], uri: `spotify:playlist:${uriMatch[1]}` };
+  }
+  const urlMatch = text.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]+)/i);
+  if (urlMatch) {
+    return { id: urlMatch[1], uri: `spotify:playlist:${urlMatch[1]}` };
+  }
+  return null;
+}
+
+function deviceIconSvg(type, isBrowser = false) {
+  const t = String(type || '').toLowerCase();
+  if (isBrowser) {
+    return '<svg class="sp-device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>';
+  }
+  if (t === 'smartphone') {
+    return '<svg class="sp-device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/></svg>';
+  }
+  if (t === 'speaker' || t === 'castaudio' || t === 'avr' || t === 'stb') {
+    return '<svg class="sp-device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><circle cx="12" cy="6.5" r="1" fill="currentColor"/></svg>';
+  }
+  if (t === 'tv' || t === 'castvideo') {
+    return '<svg class="sp-device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg>';
+  }
+  return '<svg class="sp-device-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>';
+}
+
 export class SpotifyController {
   constructor({ getClientId, openSettings, onAuthChange }) {
     this.getClientId = getClientId;
@@ -121,10 +154,25 @@ export class SpotifyController {
     this.likedSongsTotal = null;
     this.pinnedIds = loadJSON(PINNED_KEY, []);
     if (!Array.isArray(this.pinnedIds)) this.pinnedIds = [];
+    this.customPlaylists = loadJSON(CUSTOM_PLAYLISTS_KEY, []);
+    if (!Array.isArray(this.customPlaylists)) this.customPlaylists = [];
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.pollTimer = null;
     this.remoteVolTimer = null;
+
+    // Current track like state
+    this.currentTrackId = null;
+    this.currentTrackUri = null;
+    this.currentTrackLiked = false;
+    this._likedCache = new Map();
+    this._demoLikedKeys = new Set();
+
+    // Connect devices state
+    this.devices = [];
+    this.devicesLoading = false;
+    this.activeDeviceId = null;
+    this.activeDeviceName = '';
 
     // Spotify Web Playback SDK state
     this.player = null;
@@ -140,6 +188,9 @@ export class SpotifyController {
     this.dotEl = document.getElementById('spotify-status-dot');
     this.titleEl = document.getElementById('spotify-track-title');
     this.artistEl = document.getElementById('spotify-track-artist');
+    this.likeBtn = document.getElementById('sp-like-btn');
+    this.iconLikeOff = document.getElementById('sp-icon-like-off');
+    this.iconLikeOn = document.getElementById('sp-icon-like-on');
     this.shuffleBtn = document.getElementById('sp-shuffle-btn');
     this.prevBtn = document.getElementById('sp-prev-btn');
     this.playBtn = document.getElementById('sp-play-btn');
@@ -150,11 +201,20 @@ export class SpotifyController {
     this.iconVolOn = document.getElementById('sp-icon-vol-on');
     this.iconVolOff = document.getElementById('sp-icon-vol-off');
     this.volumeSlider = document.getElementById('sp-volume-slider');
+    this.deviceBtn = document.getElementById('sp-device-btn');
+    this.deviceMenu = document.getElementById('sp-device-menu');
+    this.deviceList = document.getElementById('sp-device-list');
+    this.deviceRefreshBtn = document.getElementById('sp-device-refresh-btn');
     this.playlistBtn = document.getElementById('sp-playlist-btn');
     this.playlistLabel = document.getElementById('sp-playlist-label');
     this.playlistMenu = document.getElementById('sp-playlist-menu');
     this.playlistList = document.getElementById('sp-playlist-list');
     this.transferHereBtn = document.getElementById('sp-transfer-here');
+    this.addCustomPlToggle = document.getElementById('sp-add-custom-pl-toggle');
+    this.customPlForm = document.getElementById('sp-custom-pl-form');
+    this.customPlUrlInput = document.getElementById('sp-custom-pl-url');
+    this.customPlNameInput = document.getElementById('sp-custom-pl-name');
+    this.customPlCancelBtn = document.getElementById('sp-custom-pl-cancel');
     this.connectInlineBtn = document.getElementById('sp-connect-inline');
     this.connectQuickBtn = document.getElementById('sp-connect-quick');
 
@@ -203,8 +263,16 @@ export class SpotifyController {
     return scopeStr.split(/\s+/).includes('user-library-read');
   }
 
+  hasLibraryModifyScope() {
+    const scopeStr = this.tokenData?.scope || '';
+    return scopeStr.split(/\s+/).includes('user-library-modify');
+  }
+
   needsScopeUpgrade() {
-    return this.isConnected() && (!this.hasStreamingScope() || !this.hasLibraryScope());
+    return (
+      this.isConnected() &&
+      (!this.hasStreamingScope() || !this.hasLibraryScope() || !this.hasLibraryModifyScope())
+    );
   }
 
   getStatusSummary() {
@@ -212,8 +280,8 @@ export class SpotifyController {
     if (!this.hasStreamingScope()) {
       return 'Connected (remote only) — click Enable Audio to play in WrenDash & sync Liked Songs';
     }
-    if (!this.hasLibraryScope()) {
-      return 'Connected (browser player ready) — click Sync Liked to add Liked Songs';
+    if (!this.hasLibraryScope() || !this.hasLibraryModifyScope()) {
+      return 'Connected (browser player ready) — click Sync Liked to enable Liked Songs & heart button';
     }
     if (this.sdkStatus === 'premium_required') {
       return 'Connected — In-browser playback requires Spotify Premium (controlling external Spotify app)';
@@ -268,6 +336,7 @@ export class SpotifyController {
   }
 
   _bindControls() {
+    this.likeBtn?.addEventListener('click', () => this.toggleLikeCurrentTrack());
     this.playBtn?.addEventListener('click', () => this.togglePlayPause());
     this.nextBtn?.addEventListener('click', () => this.skipNext());
     this.prevBtn?.addEventListener('click', () => this.skipPrev());
@@ -279,9 +348,35 @@ export class SpotifyController {
       this.setVolume(pct / 100);
     });
 
+    this.deviceBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.deviceMenu?.classList.contains('hidden');
+      this.playlistMenu?.classList.add('hidden');
+      this.playlistBtn?.setAttribute('aria-expanded', 'false');
+      this.deviceMenu?.classList.toggle('hidden', !willOpen);
+      this.deviceBtn.setAttribute('aria-expanded', String(Boolean(willOpen)));
+      if (willOpen) this.fetchDevices();
+    });
+
+    this.deviceRefreshBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.fetchDevices();
+    });
+
+    this.deviceList?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-device-id]');
+      if (!btn) return;
+      const dev = this._getMergedDevices().find((d) => d.id === btn.dataset.deviceId);
+      this.deviceMenu?.classList.add('hidden');
+      this.deviceBtn?.setAttribute('aria-expanded', 'false');
+      if (dev) await this.selectDevice(dev);
+    });
+
     this.playlistBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       const open = !this.playlistMenu.classList.contains('hidden');
+      this.deviceMenu?.classList.add('hidden');
+      this.deviceBtn?.setAttribute('aria-expanded', 'false');
       this.playlistMenu.classList.toggle('hidden', open);
       this.playlistBtn.setAttribute('aria-expanded', String(!open));
     });
@@ -291,6 +386,10 @@ export class SpotifyController {
         this.playlistMenu?.classList.add('hidden');
         this.playlistBtn?.setAttribute('aria-expanded', 'false');
       }
+      if (!e.target.closest('.spotify-device-wrap')) {
+        this.deviceMenu?.classList.add('hidden');
+        this.deviceBtn?.setAttribute('aria-expanded', 'false');
+      }
     });
 
     this.transferHereBtn?.addEventListener('click', async () => {
@@ -299,7 +398,31 @@ export class SpotifyController {
       await this.transferToBrowser();
     });
 
+    this.addCustomPlToggle?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.addCustomPlToggle.classList.add('hidden');
+      this.customPlForm?.classList.remove('hidden');
+      this.customPlUrlInput?.focus();
+    });
+
+    this.customPlCancelBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._resetCustomPlForm();
+    });
+
+    this.customPlForm?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._handleAddCustomPlaylist();
+    });
+
     this.playlistList?.addEventListener('click', async (e) => {
+      const removeBtn = e.target.closest('button[data-remove-custom-id]');
+      if (removeBtn) {
+        e.stopPropagation();
+        this.removeCustomPlaylist(removeBtn.dataset.removeCustomId);
+        return;
+      }
       const pinBtn = e.target.closest('button[data-pin-id]');
       if (pinBtn) {
         e.stopPropagation();
@@ -308,7 +431,7 @@ export class SpotifyController {
       }
       const item = e.target.closest('button[data-playlist-id]');
       if (!item) return;
-      const pl = this.playlists.find((p) => p.id === item.dataset.playlistId);
+      const pl = this._getAllDisplayPlaylists().find((p) => p.id === item.dataset.playlistId);
       this.playlistMenu?.classList.add('hidden');
       this.playlistBtn?.setAttribute('aria-expanded', 'false');
       if (pl) await this.selectPlaylist(pl);
@@ -369,6 +492,13 @@ export class SpotifyController {
     this.playlists = DEMO_PLAYLISTS;
     this.hasLivePlaylists = false;
     this.likedSongsTotal = null;
+    this.currentTrackId = null;
+    this.currentTrackUri = null;
+    this.currentTrackLiked = false;
+    this._likedCache.clear();
+    this.devices = [];
+    this.activeDeviceId = null;
+    this.activeDeviceName = '';
     this.activePlaylistId = DEMO_PLAYLISTS[0].id;
     this.demoTrackIdx = 0;
     this.isPlaying = false;
@@ -476,15 +606,18 @@ export class SpotifyController {
         }
         this.isLocalActive = true;
         this.hasRemotePlayback = false;
+        this.activeDeviceId = this.deviceId;
+        this.activeDeviceName = 'WrenDash';
         this.isPlaying = !state.paused;
         this.shuffle = Boolean(state.shuffle);
         const track = state.track_window?.current_track;
         if (track) {
           this.trackTitle = track.name || 'Playing';
           this.trackArtist = (track.artists || []).map((a) => a.name).join(', ') || '';
+          this._setCurrentTrack(track.id, track.uri);
         }
         if (state.context?.uri) {
-          const matched = this.playlists.find((p) => p.uri === state.context.uri);
+          const matched = this._getAllDisplayPlaylists().find((p) => p.uri === state.context.uri);
           if (matched) this.activePlaylistId = matched.id;
         }
         this.onAuthChange?.(true);
@@ -758,6 +891,57 @@ export class SpotifyController {
     await Promise.all([this._fetchPlaylists(), this._fetchPlaybackState()]);
   }
 
+  _getAllDisplayPlaylists() {
+    if (!this.isConnected()) return this.playlists;
+    const seenIds = new Set(this.playlists.map((p) => p.id));
+    const extras = this.customPlaylists
+      .filter((c) => c?.id && c?.uri && !seenIds.has(c.id))
+      .map((c) => ({ ...c, isCustom: true }));
+    if (!extras.length) return this.playlists;
+    // Place custom playlists right after Liked Songs (and before Spotify playlists)
+    const [first, ...rest] = this.playlists;
+    if (first?.isLikedSongs) return [first, ...extras, ...rest];
+    return [...extras, ...this.playlists];
+  }
+
+  _resetCustomPlForm() {
+    if (this.customPlUrlInput) this.customPlUrlInput.value = '';
+    if (this.customPlNameInput) this.customPlNameInput.value = '';
+    this.customPlForm?.classList.add('hidden');
+    this.addCustomPlToggle?.classList.remove('hidden');
+  }
+
+  _handleAddCustomPlaylist() {
+    const parsed = parseSpotifyPlaylistInput(this.customPlUrlInput?.value);
+    if (!parsed) {
+      showToast('Paste a valid Spotify playlist link (open.spotify.com/playlist/...) or URI.');
+      return;
+    }
+    const name = (this.customPlNameInput?.value || '').trim() || 'Discover Weekly';
+    const existingIdx = this.customPlaylists.findIndex((c) => c.id === parsed.id);
+    if (existingIdx >= 0) {
+      this.customPlaylists[existingIdx].name = name;
+    } else {
+      this.customPlaylists.push({ id: parsed.id, name, uri: parsed.uri, isCustom: true });
+    }
+    saveJSON(CUSTOM_PLAYLISTS_KEY, this.customPlaylists);
+    this._resetCustomPlForm();
+    this.render();
+    showToast(`Added "${name}" to playlists`);
+  }
+
+  removeCustomPlaylist(playlistId) {
+    this.customPlaylists = this.customPlaylists.filter((c) => c.id !== playlistId);
+    saveJSON(CUSTOM_PLAYLISTS_KEY, this.customPlaylists);
+    const pinIdx = this.pinnedIds.indexOf(playlistId);
+    if (pinIdx >= 0) {
+      this.pinnedIds.splice(pinIdx, 1);
+      saveJSON(PINNED_KEY, this.pinnedIds);
+    }
+    this.render();
+    showToast('Removed custom playlist');
+  }
+
   togglePinPlaylist(playlistId) {
     if (!playlistId || playlistId === LIKED_SONGS_ID) return;
     const idx = this.pinnedIds.indexOf(playlistId);
@@ -776,7 +960,7 @@ export class SpotifyController {
     const pinned = [];
     const regular = [];
 
-    for (const pl of this.playlists) {
+    for (const pl of this._getAllDisplayPlaylists()) {
       if (pl.isLikedSongs || pl.id === LIKED_SONGS_ID) {
         liked.push(pl);
       } else if (pinnedIndex.has(pl.id)) {
@@ -788,6 +972,245 @@ export class SpotifyController {
 
     pinned.sort((a, b) => pinnedIndex.get(a.id) - pinnedIndex.get(b.id));
     return { liked, pinned, regular, all: [...liked, ...pinned, ...regular] };
+  }
+
+  // --------------------------------------------------------------------------
+  // Spotify Connect Device Picker
+  // --------------------------------------------------------------------------
+
+  _getMergedDevices() {
+    const list = (this.devices || []).map((d) => ({
+      ...d,
+      isThisBrowser: Boolean(this.deviceId && d.id === this.deviceId),
+    }));
+    if (this.sdkReady && this.deviceId && !list.some((d) => d.id === this.deviceId)) {
+      list.unshift({
+        id: this.deviceId,
+        name: 'WrenDash',
+        type: 'Computer',
+        is_active: this.isLocalActive,
+        isThisBrowser: true,
+      });
+    }
+    return list;
+  }
+
+  async fetchDevices() {
+    if (!this.isConnected()) {
+      this.devices = [];
+      this._renderDeviceMenu();
+      return;
+    }
+    this.devicesLoading = true;
+    this._renderDeviceMenu();
+    try {
+      const data = await this._api('/me/player/devices');
+      this.devices = (data?.devices || []).filter((d) => d && d.id && !d.is_restricted);
+    } catch (err) {
+      console.warn('Spotify devices error:', err.message);
+    } finally {
+      this.devicesLoading = false;
+      this._renderDeviceMenu();
+    }
+  }
+
+  async selectDevice(device) {
+    if (!device?.id) return;
+    const isThisBrowser = Boolean(this.deviceId && device.id === this.deviceId);
+    if (isThisBrowser) this._activateBrowserAudio();
+
+    try {
+      await this._api('/me/player', {
+        method: 'PUT',
+        body: JSON.stringify({ device_ids: [device.id], play: this.isPlaying }),
+      });
+      this.activeDeviceId = device.id;
+      this.activeDeviceName = device.name;
+      this.isLocalActive = isThisBrowser;
+      this.hasRemotePlayback = !isThisBrowser;
+      this.devices = this.devices.map((d) => ({ ...d, is_active: d.id === device.id }));
+      this.render();
+      showToast(`Switched playback to ${isThisBrowser ? 'WrenDash (this browser)' : device.name}`);
+      setTimeout(() => this._fetchPlaybackState(), 650);
+    } catch (err) {
+      showToast(`Spotify: ${err.message}`);
+    }
+  }
+
+  _renderDeviceMenu() {
+    if (!this.deviceList) return;
+    if (!this.isConnected()) {
+      this.deviceList.innerHTML =
+        '<div class="sp-device-empty">Connect Spotify to switch playback between this browser, your phone, desktop app, or speakers.</div>';
+      return;
+    }
+    if (this.devicesLoading && !this._getMergedDevices().length) {
+      this.deviceList.innerHTML = '<div class="sp-device-empty">Looking for Spotify devices…</div>';
+      return;
+    }
+
+    const merged = this._getMergedDevices();
+    if (!merged.length) {
+      this.deviceList.innerHTML =
+        '<div class="sp-device-empty">No Spotify devices found.<br/>Open Spotify on your phone/PC or click Enable Audio for browser playback.</div>';
+      return;
+    }
+
+    const active = merged.filter((d) => d.is_active || (this.activeDeviceId && d.id === this.activeDeviceId));
+    const activeIds = new Set(active.map((d) => d.id));
+    const others = merged.filter((d) => !activeIds.has(d.id));
+
+    const renderDev = (d, isActive) => {
+      const sub = d.isThisBrowser
+        ? isActive
+          ? 'Playing in this browser'
+          : 'This web browser'
+        : isActive
+          ? `Listening on · ${d.type || 'Device'}`
+          : d.type || 'Spotify Connect';
+      return `
+        <button type="button" class="sp-device-item ${isActive ? 'active' : ''}" data-device-id="${escapeHtml(
+          d.id
+        )}" role="menuitem">
+          ${deviceIconSvg(d.type, d.isThisBrowser)}
+          <span class="sp-device-info">
+            <span class="sp-device-name">${escapeHtml(d.isThisBrowser ? 'WrenDash' : d.name)}</span>
+            <span class="sp-device-sub">${escapeHtml(sub)}</span>
+          </span>
+        </button>
+      `;
+    };
+
+    const parts = [];
+    if (active.length) {
+      parts.push('<div class="sp-device-section-label">Current device</div>');
+      parts.push(active.map((d) => renderDev(d, true)).join(''));
+    }
+    if (others.length) {
+      parts.push(
+        `<div class="sp-device-section-label">${active.length ? 'Select another device' : 'Available devices'}</div>`
+      );
+      parts.push(others.map((d) => renderDev(d, false)).join(''));
+    } else {
+      parts.push(
+        '<div class="sp-device-empty">Open Spotify on another device (phone, desktop, speaker) and click ↻ to switch there.</div>'
+      );
+    }
+    this.deviceList.innerHTML = parts.join('');
+  }
+
+  // --------------------------------------------------------------------------
+  // Current Track Like / Unlike
+  // --------------------------------------------------------------------------
+
+  _setCurrentTrack(trackId, trackUri) {
+    const uri =
+      typeof trackUri === 'string' && trackUri.startsWith('spotify:track:')
+        ? trackUri
+        : trackId
+          ? `spotify:track:${trackId}`
+          : null;
+    const id = trackId || (uri ? uri.split(':')[2] : null);
+
+    if (uri === this.currentTrackUri) return;
+    this.currentTrackId = id;
+    this.currentTrackUri = uri;
+
+    if (!uri) {
+      this.currentTrackLiked = false;
+      return;
+    }
+
+    if (this._likedCache.has(uri)) {
+      this.currentTrackLiked = this._likedCache.get(uri);
+    } else {
+      this.currentTrackLiked = false;
+      this._syncCurrentTrackLiked(id, uri);
+    }
+  }
+
+  async _syncCurrentTrackLiked(trackId, trackUri) {
+    if (!this.isConnected() || !this.hasLibraryScope() || !trackUri) return;
+    try {
+      let res = null;
+      try {
+        res = await this._api(`/me/library/contains?uris=${encodeURIComponent(trackUri)}`);
+      } catch (err) {
+        if ((err.status === 404 || err.status === 400) && trackId) {
+          res = await this._api(`/me/tracks/contains?ids=${encodeURIComponent(trackId)}`);
+        } else {
+          throw err;
+        }
+      }
+      const liked = Boolean(Array.isArray(res) ? res[0] : false);
+      this._likedCache.set(trackUri, liked);
+      if (this.currentTrackUri === trackUri) {
+        this.currentTrackLiked = liked;
+        this.render();
+      }
+    } catch (err) {
+      console.warn('Spotify like-check error:', err.message);
+    }
+  }
+
+  async toggleLikeCurrentTrack() {
+    if (!this.isConnected()) {
+      const key = `${this.trackTitle}::${this.trackArtist}`;
+      if (this._demoLikedKeys.has(key)) {
+        this._demoLikedKeys.delete(key);
+        showToast('Removed from Liked Songs (Demo)');
+      } else {
+        this._demoLikedKeys.add(key);
+        showToast('Added to Liked Songs (Demo)');
+      }
+      this.render();
+      return;
+    }
+
+    if (!this.currentTrackUri) {
+      showToast('No track playing right now.');
+      return;
+    }
+    if (!this.hasLibraryModifyScope()) {
+      showToast("Click 'Sync Liked' (or 'Enable Audio') in the Spotify bar to allow liking tracks.");
+      return;
+    }
+
+    const trackId = this.currentTrackId;
+    const trackUri = this.currentTrackUri;
+    const nextLiked = !this.currentTrackLiked;
+    const method = nextLiked ? 'PUT' : 'DELETE';
+
+    // Optimistic UI update
+    this.currentTrackLiked = nextLiked;
+    this._likedCache.set(trackUri, nextLiked);
+    this.render();
+
+    try {
+      try {
+        await this._api(`/me/library?uris=${encodeURIComponent(trackUri)}`, { method });
+      } catch (err) {
+        if ((err.status === 404 || err.status === 400) && trackId) {
+          await this._api(`/me/tracks?ids=${encodeURIComponent(trackId)}`, { method });
+        } else {
+          throw err;
+        }
+      }
+
+      if (typeof this.likedSongsTotal === 'number') {
+        this.likedSongsTotal = Math.max(0, this.likedSongsTotal + (nextLiked ? 1 : -1));
+        const likedEntry = this.playlists.find((p) => p.id === LIKED_SONGS_ID);
+        if (likedEntry) likedEntry.trackCount = this.likedSongsTotal;
+      }
+      this.render();
+      showToast(nextLiked ? 'Added to Liked Songs' : 'Removed from Liked Songs');
+    } catch (err) {
+      // Revert optimistic update
+      this.currentTrackLiked = !nextLiked;
+      this._likedCache.set(trackUri, !nextLiked);
+      this.render();
+      showToast(`Spotify: ${err.message}`);
+    }
   }
 
   async _fetchPlaylists() {
@@ -935,14 +1358,17 @@ export class SpotifyController {
       const activeOnThisBrowser = Boolean(this.deviceId && state.device?.id === this.deviceId);
       this.isLocalActive = activeOnThisBrowser;
       this.hasRemotePlayback = !activeOnThisBrowser && Boolean(state.item || state.device?.id);
+      this.activeDeviceId = state.device?.id || null;
+      this.activeDeviceName = state.device?.name || '';
       this.isPlaying = Boolean(state.is_playing);
       this.shuffle = Boolean(state.shuffle_state);
       if (state.item) {
         this.trackTitle = state.item.name || 'Playing';
         this.trackArtist = (state.item.artists || []).map((a) => a.name).join(', ') || '';
+        this._setCurrentTrack(state.item.id, state.item.uri);
       }
       if (state.context?.uri) {
-        const matched = this.playlists.find((p) => p.uri === state.context.uri);
+        const matched = this._getAllDisplayPlaylists().find((p) => p.uri === state.context.uri);
         if (matched) this.activePlaylistId = matched.id;
       }
       this.onAuthChange?.(true);
@@ -1207,6 +1633,35 @@ export class SpotifyController {
     this.iconPlay?.classList.toggle('hidden', this.isPlaying);
     this.iconPause?.classList.toggle('hidden', !this.isPlaying);
 
+    if (this.likeBtn) {
+      const demoLiked = this._demoLikedKeys.has(`${this.trackTitle}::${this.trackArtist}`);
+      const isLiked = this.isConnected() ? this.currentTrackLiked : demoLiked;
+      const canLike = !this.isConnected() || Boolean(this.currentTrackUri);
+      this.likeBtn.disabled = !canLike;
+      this.likeBtn.classList.toggle('liked', Boolean(isLiked && canLike));
+      this.likeBtn.setAttribute('aria-pressed', String(Boolean(isLiked && canLike)));
+      this.likeBtn.title = !canLike
+        ? 'Play a track to like it'
+        : isLiked
+          ? 'Remove from Liked Songs'
+          : 'Save to Liked Songs';
+      this.iconLikeOff?.classList.toggle('hidden', Boolean(isLiked && canLike));
+      this.iconLikeOn?.classList.toggle('hidden', !Boolean(isLiked && canLike));
+    }
+
+    if (this.deviceBtn) {
+      const remoteActive = this.isConnected() && this.hasRemotePlayback && !this.isLocalActive;
+      this.deviceBtn.classList.toggle('remote-active', remoteActive);
+      this.deviceBtn.title = this.isLocalActive
+        ? 'Playing in WrenDash · Click to switch device'
+        : this.activeDeviceName
+          ? `Playing on ${this.activeDeviceName} · Click to switch device`
+          : 'Connect to a device';
+    }
+    if (this.deviceMenu && !this.deviceMenu.classList.contains('hidden')) {
+      this._renderDeviceMenu();
+    }
+
     if (this.shuffleBtn) {
       this.shuffleBtn.classList.toggle('active', this.shuffle);
       this.shuffleBtn.setAttribute('aria-pressed', String(this.shuffle));
@@ -1221,7 +1676,7 @@ export class SpotifyController {
       if (this.volumeSlider.value !== pct) this.volumeSlider.value = pct;
     }
 
-    const activePl = this.playlists.find((p) => p.id === this.activePlaylistId);
+    const activePl = this._getAllDisplayPlaylists().find((p) => p.id === this.activePlaylistId);
     if (this.playlistLabel) {
       this.playlistLabel.textContent = activePl ? activePl.name : 'Playlists';
     }
@@ -1275,7 +1730,9 @@ export class SpotifyController {
             ? `${p.trackCount} tracks`
             : isLiked && !this.hasLibraryScope()
               ? 'Reconnect'
-              : '';
+              : p.isCustom
+                ? 'Link'
+                : '';
         return `
           <div class="sp-pl-row">
             <button type="button" class="dropdown-item sp-pl-select ${isActive ? 'active' : ''}" data-playlist-id="${escapeHtml(
@@ -1284,6 +1741,13 @@ export class SpotifyController {
               <span class="sp-pl-name">${isLiked ? heartSvg : ''}<span>${escapeHtml(p.name)}</span></span>
               <small>${escapeHtml(countLabel)}</small>
             </button>
+            ${
+              p.isCustom
+                ? `<button type="button" class="sp-remove-custom-btn" data-remove-custom-id="${escapeHtml(
+                    p.id
+                  )}" title="Remove custom playlist" aria-label="Remove ${escapeHtml(p.name)}">&times;</button>`
+                : ''
+            }
             ${
               isLiked
                 ? ''

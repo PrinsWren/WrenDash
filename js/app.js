@@ -935,6 +935,8 @@ class DailyWorkspaceApp {
         document.getElementById('compose-modal')?.classList.add('hidden');
         document.getElementById('keep-setup-modal')?.classList.add('hidden');
         document.getElementById('settings-modal')?.classList.add('hidden');
+        document.getElementById('sp-playlist-menu')?.classList.add('hidden');
+        document.getElementById('sp-device-menu')?.classList.add('hidden');
         if (isTyping) document.activeElement.blur();
         return;
       }
