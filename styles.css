@@ -120,7 +120,7 @@ code {
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
   overflow: hidden;
 }
 
@@ -129,6 +129,7 @@ code {
    ========================================================================== */
 .topbar {
   flex: 0 0 auto;
+  margin-bottom: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -735,15 +736,79 @@ code {
   flex: 1 1 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 400px);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 10px var(--sidebar-width, clamp(320px, 22vw, 400px));
+  gap: 0;
   align-items: stretch;
 }
 .main-split.sidebar-hidden {
   grid-template-columns: minmax(0, 1fr);
 }
-.main-split.sidebar-hidden .right-sidebar {
+.main-split.sidebar-hidden .right-sidebar,
+.main-split.sidebar-hidden #resize-cal-sidebar {
   display: none;
+}
+
+/* Interactive Panel Resize Bars */
+.resize-handle {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  z-index: 20;
+  outline: none;
+}
+.resize-handle-h {
+  height: 10px;
+  width: 100%;
+  cursor: row-resize;
+}
+.resize-handle-v {
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+}
+.resize-handle::after {
+  content: "";
+  border-radius: 999px;
+  background: rgba(161, 161, 170, 0.22);
+  transition: background 140ms ease, transform 140ms ease, opacity 140ms ease;
+}
+.resize-handle-h::after {
+  width: 44px;
+  height: 3px;
+}
+.resize-handle-v::after {
+  width: 3px;
+  height: 44px;
+}
+.resize-handle:hover::after,
+.resize-handle:focus-visible::after,
+.resize-handle.dragging::after {
+  background: var(--accent);
+}
+.resize-handle-h:hover::after,
+.resize-handle-h.dragging::after {
+  transform: scaleX(1.35) scaleY(1.25);
+}
+.resize-handle-v:hover::after,
+.resize-handle-v.dragging::after {
+  transform: scaleY(1.35) scaleX(1.25);
+}
+.resize-handle.hidden-splitter {
+  display: none;
+}
+body.is-resizing-row,
+body.is-resizing-row * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+body.is-resizing-col,
+body.is-resizing-col * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* Full Calendar Panel */
@@ -1246,11 +1311,14 @@ code {
 .right-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
   min-width: 0;
   height: 100%;
   min-height: 0;
   max-height: none;
+}
+.right-sidebar.has-collapsed-side {
+  gap: 10px;
 }
 
 .side-panel {
@@ -1263,8 +1331,8 @@ code {
   min-height: 0;
 }
 
-#panel-tasks { flex: 1; }
-#panel-keep  { flex: 1.15; }
+#panel-tasks { flex: var(--tasks-flex, 46.5) 1 0; }
+#panel-keep  { flex: var(--keep-flex, 53.5) 1 0; }
 .side-panel.collapsed { flex: 0 0 auto !important; }
 
 .panel-header {
@@ -1701,7 +1769,7 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
    Bottom Wide Gmail Window (Authentic 4-Tab Inbox + Reader)
    ========================================================================== */
 .gmail-window {
-  flex: 0 0 clamp(220px, 28vh, 340px);
+  flex: 0 0 var(--gmail-height, clamp(220px, 28vh, 340px));
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1712,6 +1780,7 @@ html.is-demo-mode [data-demo-watermark].collapsed::after {
 }
 .gmail-window.collapsed {
   flex: 0 0 auto !important;
+  margin-top: 10px;
 }
 
 .gmail-body {
@@ -2724,15 +2793,23 @@ html[data-theme="light"] .cal-label-pill.active {
     height: auto;
     overflow: auto;
   }
+  .resize-handle {
+    display: none !important;
+  }
   .workspace-shell {
     height: auto;
     min-height: 100dvh;
     overflow: visible;
+    gap: 10px;
     padding-bottom: 20px;
+  }
+  .topbar {
+    margin-bottom: 0;
   }
   .main-split {
     flex: none;
     grid-template-columns: 1fr;
+    gap: 10px;
   }
   .calendar-panel {
     height: 620px;
@@ -2741,12 +2818,15 @@ html[data-theme="light"] .cal-label-pill.active {
     height: auto;
     max-height: none;
     min-height: 0;
+    gap: 10px;
   }
   .right-sidebar .side-panel {
+    flex: none !important;
     max-height: 380px;
   }
   .gmail-window {
-    flex: none;
+    flex: none !important;
+    margin-top: 0 !important;
   }
   .gmail-workspace {
     height: 390px;

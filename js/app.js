@@ -11,6 +11,7 @@ import { SpotifyController } from './widgets/spotify.js';
 
 const SETTINGS_KEY = 'daily_hub_settings_v2';
 const COLLAPSED_KEY = 'daily_hub_panels_v2';
+const LAYOUT_SIZES_KEY = 'daily_hub_layout_sizes_v1';
 const THEME_KEY = 'daily_hub_theme_v1';
 
 const DEFAULT_SETTINGS = {
@@ -28,6 +29,12 @@ class DailyWorkspaceApp {
   constructor() {
     this.settings = { ...DEFAULT_SETTINGS, ...loadJSON(SETTINGS_KEY, {}) };
     this.collapsed = loadJSON(COLLAPSED_KEY, { mail: false, tasks: false, keep: false, sidebarHidden: false });
+    this.layoutSizes = {
+      gmailRatio: null,
+      sidebarWidth: null,
+      tasksRatio: null,
+      ...loadJSON(LAYOUT_SIZES_KEY, {}),
+    };
     this.demoData = createDemoData();
     this.createType = 'event';
     this.selectedEventLabelId = '';
@@ -63,6 +70,7 @@ class DailyWorkspaceApp {
     this._initTheme();
     this._initClock();
     this._initCollapsiblePanels();
+    this._initResizers();
     this._initSearch();
     this._initTopbar();
     this._initCreateModal();
@@ -155,6 +163,244 @@ class DailyWorkspaceApp {
       this.collapsed[id] = collapsed;
       saveJSON(COLLAPSED_KEY, this.collapsed);
     }
+    this._syncSplitterVisibility();
+    this._applyLayoutSizes();
+  }
+
+  _syncSplitterVisibility() {
+    const mailCollapsed = document.getElementById('panel-mail')?.classList.contains('collapsed');
+    const tasksCollapsed = document.getElementById('panel-tasks')?.classList.contains('collapsed');
+    const keepCollapsed = document.getElementById('panel-keep')?.classList.contains('collapsed');
+
+    document.getElementById('resize-main-mail')?.classList.toggle('hidden-splitter', Boolean(mailCollapsed));
+    document
+      .getElementById('resize-tasks-keep')
+      ?.classList.toggle('hidden-splitter', Boolean(tasksCollapsed || keepCollapsed));
+    document
+      .getElementById('right-sidebar')
+      ?.classList.toggle('has-collapsed-side', Boolean(tasksCollapsed || keepCollapsed));
+  }
+
+  _getVerticalResizeMetrics() {
+    const shell = document.querySelector('.workspace-shell');
+    const topbar = document.querySelector('.topbar');
+    if (!shell || !topbar) return null;
+    const shellRect = shell.getBoundingClientRect();
+    const shellStyle = getComputedStyle(shell);
+    const topbarStyle = getComputedStyle(topbar);
+    const padTop = parseFloat(shellStyle.paddingTop) || 0;
+    const padBottom = parseFloat(shellStyle.paddingBottom) || 0;
+    const topbarH = topbar.getBoundingClientRect().height + (parseFloat(topbarStyle.marginBottom) || 0);
+    const splitterH = 10;
+    const avail = Math.max(300, shellRect.height - padTop - padBottom - topbarH - splitterH);
+    return {
+      shell,
+      avail,
+      bottomEdge: shellRect.bottom - padBottom,
+    };
+  }
+
+  _applyLayoutSizes() {
+    const shell = document.querySelector('.workspace-shell');
+    const mainSplit = document.getElementById('main-split');
+    const rightSidebar = document.getElementById('right-sidebar');
+    const mailPanel = document.getElementById('panel-mail');
+    if (!shell || !mainSplit || !rightSidebar) return;
+
+    if (window.innerWidth <= 1060) {
+      shell.style.removeProperty('--gmail-height');
+      mainSplit.style.removeProperty('--sidebar-width');
+      rightSidebar.style.removeProperty('--tasks-flex');
+      rightSidebar.style.removeProperty('--keep-flex');
+      return;
+    }
+
+    // 1. Gmail height vs Calendar + Sidebar height
+    if (
+      typeof this.layoutSizes.gmailRatio === 'number' &&
+      Number.isFinite(this.layoutSizes.gmailRatio) &&
+      !mailPanel?.classList.contains('collapsed')
+    ) {
+      const m = this._getVerticalResizeMetrics();
+      if (m) {
+        const minGmail = 135;
+        const minMain = 220;
+        const maxGmail = Math.max(minGmail, m.avail - minMain);
+        const px = Math.round(Math.max(minGmail, Math.min(maxGmail, this.layoutSizes.gmailRatio * m.avail)));
+        shell.style.setProperty('--gmail-height', `${px}px`);
+      }
+    } else {
+      shell.style.removeProperty('--gmail-height');
+    }
+
+    // 2. Right Sidebar width vs Calendar width
+    if (typeof this.layoutSizes.sidebarWidth === 'number' && Number.isFinite(this.layoutSizes.sidebarWidth)) {
+      const splitW = mainSplit.getBoundingClientRect().width;
+      const minW = 240;
+      const maxW = Math.max(minW, Math.min(640, Math.floor(splitW * 0.5)));
+      const px = Math.round(Math.max(minW, Math.min(maxW, this.layoutSizes.sidebarWidth)));
+      mainSplit.style.setProperty('--sidebar-width', `${px}px`);
+    } else {
+      mainSplit.style.removeProperty('--sidebar-width');
+    }
+
+    // 3. Tasks vs Keep split inside Right Sidebar
+    if (typeof this.layoutSizes.tasksRatio === 'number' && Number.isFinite(this.layoutSizes.tasksRatio)) {
+      const sbH = Math.max(240, rightSidebar.getBoundingClientRect().height - 10);
+      const minFrac = Math.min(0.4, 115 / sbH);
+      const ratio = Math.max(minFrac, Math.min(1 - minFrac, this.layoutSizes.tasksRatio));
+      rightSidebar.style.setProperty('--tasks-flex', (ratio * 100).toFixed(3));
+      rightSidebar.style.setProperty('--keep-flex', ((1 - ratio) * 100).toFixed(3));
+    } else {
+      rightSidebar.style.removeProperty('--tasks-flex');
+      rightSidebar.style.removeProperty('--keep-flex');
+    }
+  }
+
+  _initResizers() {
+    this._syncSplitterVisibility();
+    this._applyLayoutSizes();
+
+    const bindDrag = (handle, axis, onMove, onReset, onStep) => {
+      if (!handle) return;
+      const bodyCls = axis === 'row' ? 'is-resizing-row' : 'is-resizing-col';
+
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || window.innerWidth <= 1060) return;
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.classList.add('dragging');
+        document.body.classList.add(bodyCls);
+      });
+
+      handle.addEventListener('pointermove', (e) => {
+        if (!handle.classList.contains('dragging')) return;
+        onMove(e);
+      });
+
+      const finish = (e) => {
+        if (!handle.classList.contains('dragging')) return;
+        handle.classList.remove('dragging');
+        document.body.classList.remove(bodyCls);
+        if (e.pointerId != null && handle.hasPointerCapture(e.pointerId)) {
+          handle.releasePointerCapture(e.pointerId);
+        }
+        saveJSON(LAYOUT_SIZES_KEY, this.layoutSizes);
+      };
+
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+
+      handle.addEventListener('dblclick', () => {
+        onReset();
+        saveJSON(LAYOUT_SIZES_KEY, this.layoutSizes);
+        this._applyLayoutSizes();
+      });
+
+      handle.addEventListener('keydown', (e) => {
+        if (window.innerWidth <= 1060) return;
+        const delta =
+          axis === 'row'
+            ? e.key === 'ArrowUp'
+              ? -1
+              : e.key === 'ArrowDown'
+                ? 1
+                : 0
+            : e.key === 'ArrowLeft'
+              ? -1
+              : e.key === 'ArrowRight'
+                ? 1
+                : 0;
+        if (!delta) return;
+        e.preventDefault();
+        onStep(delta);
+        saveJSON(LAYOUT_SIZES_KEY, this.layoutSizes);
+        this._applyLayoutSizes();
+      });
+    };
+
+    // 1. Horizontal bar between Upper Workspace (Calendar + Sidebar) and Gmail
+    bindDrag(
+      document.getElementById('resize-main-mail'),
+      'row',
+      (e) => {
+        const m = this._getVerticalResizeMetrics();
+        if (!m) return;
+        const minGmail = 135;
+        const minMain = 220;
+        const maxGmail = Math.max(minGmail, m.avail - minMain);
+        const desired = m.bottomEdge - e.clientY - 5;
+        const clamped = Math.max(minGmail, Math.min(maxGmail, desired));
+        this.layoutSizes.gmailRatio = clamped / m.avail;
+        m.shell.style.setProperty('--gmail-height', `${Math.round(clamped)}px`);
+      },
+      () => {
+        this.layoutSizes.gmailRatio = null;
+        showToast('Reset Gmail height');
+      },
+      (delta) => {
+        const cur = typeof this.layoutSizes.gmailRatio === 'number' ? this.layoutSizes.gmailRatio : 0.28;
+        this.layoutSizes.gmailRatio = Math.max(0.15, Math.min(0.75, cur - delta * 0.03));
+      }
+    );
+
+    // 2. Vertical bar between Calendar and Right Sidebar (Tasks + Keep)
+    bindDrag(
+      document.getElementById('resize-cal-sidebar'),
+      'col',
+      (e) => {
+        const mainSplit = document.getElementById('main-split');
+        if (!mainSplit) return;
+        const rect = mainSplit.getBoundingClientRect();
+        const minW = 240;
+        const maxW = Math.max(minW, Math.min(640, Math.floor(rect.width * 0.5)));
+        const desired = rect.right - e.clientX - 5;
+        const clamped = Math.round(Math.max(minW, Math.min(maxW, desired)));
+        this.layoutSizes.sidebarWidth = clamped;
+        mainSplit.style.setProperty('--sidebar-width', `${clamped}px`);
+      },
+      () => {
+        this.layoutSizes.sidebarWidth = null;
+        showToast('Reset sidebar width');
+      },
+      (delta) => {
+        const sb = document.getElementById('right-sidebar');
+        const cur =
+          typeof this.layoutSizes.sidebarWidth === 'number'
+            ? this.layoutSizes.sidebarWidth
+            : sb?.getBoundingClientRect().width || 340;
+        this.layoutSizes.sidebarWidth = Math.round(cur - delta * 24);
+      }
+    );
+
+    // 3. Horizontal bar between Tasks and Keep inside Right Sidebar
+    bindDrag(
+      document.getElementById('resize-tasks-keep'),
+      'row',
+      (e) => {
+        const sb = document.getElementById('right-sidebar');
+        if (!sb) return;
+        const rect = sb.getBoundingClientRect();
+        const avail = Math.max(240, rect.height - 10);
+        const minH = Math.min(115, avail * 0.4);
+        const desired = e.clientY - rect.top - 5;
+        const clamped = Math.max(minH, Math.min(avail - minH, desired));
+        const ratio = clamped / avail;
+        this.layoutSizes.tasksRatio = ratio;
+        sb.style.setProperty('--tasks-flex', (ratio * 100).toFixed(3));
+        sb.style.setProperty('--keep-flex', ((1 - ratio) * 100).toFixed(3));
+      },
+      () => {
+        this.layoutSizes.tasksRatio = null;
+        showToast('Reset Tasks & Keep split');
+      },
+      (delta) => {
+        const cur = typeof this.layoutSizes.tasksRatio === 'number' ? this.layoutSizes.tasksRatio : 0.465;
+        this.layoutSizes.tasksRatio = Math.max(0.2, Math.min(0.8, cur + delta * 0.04));
+      }
+    );
+
+    window.addEventListener('resize', () => this._applyLayoutSizes());
   }
 
   _initSearch() {
@@ -622,9 +868,13 @@ class DailyWorkspaceApp {
     document.getElementById('reset-layout-btn')?.addEventListener('click', () => {
       this.collapsed = { mail: false, tasks: false, keep: false, sidebarHidden: false };
       saveJSON(COLLAPSED_KEY, this.collapsed);
+      this.layoutSizes = { gmailRatio: null, sidebarWidth: null, tasksRatio: null };
+      saveJSON(LAYOUT_SIZES_KEY, this.layoutSizes);
       document.getElementById('main-split')?.classList.remove('sidebar-hidden');
       document.querySelectorAll('[data-panel]').forEach((p) => this._setPanelCollapsed(p, false, false));
-      showToast('All panels expanded');
+      this._syncSplitterVisibility();
+      this._applyLayoutSizes();
+      showToast('All panels & sizes reset');
     });
   }
 
