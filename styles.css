@@ -369,6 +369,13 @@ code {
 .sp-device-item:hover {
   background: var(--bg-hover);
 }
+.sp-device-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sp-device-item:disabled:hover {
+  background: transparent;
+}
 .sp-device-item.active {
   background: rgba(29, 185, 84, 0.13);
   border-color: rgba(29, 185, 84, 0.35);

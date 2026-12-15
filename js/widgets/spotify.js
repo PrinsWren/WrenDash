@@ -1005,7 +1005,7 @@ export class SpotifyController {
     this._renderDeviceMenu();
     try {
       const data = await this._api('/me/player/devices');
-      this.devices = (data?.devices || []).filter((d) => d && d.id && !d.is_restricted);
+      this.devices = (data?.devices || []).filter((d) => d && d.id);
     } catch (err) {
       console.warn('Spotify devices error:', err.message);
     } finally {
@@ -1061,17 +1061,20 @@ export class SpotifyController {
     const others = merged.filter((d) => !activeIds.has(d.id));
 
     const renderDev = (d, isActive) => {
+      const restricted = Boolean(d.is_restricted);
       const sub = d.isThisBrowser
         ? isActive
           ? 'Playing in this browser'
           : 'This web browser'
-        : isActive
-          ? `Listening on · ${d.type || 'Device'}`
-          : d.type || 'Spotify Connect';
+        : restricted
+          ? `${d.type || 'Device'} · Restricted by Spotify API`
+          : isActive
+            ? `Listening on · ${d.type || 'Device'}`
+            : d.type || 'Spotify Connect';
       return `
         <button type="button" class="sp-device-item ${isActive ? 'active' : ''}" data-device-id="${escapeHtml(
           d.id
-        )}" role="menuitem">
+        )}" role="menuitem" ${restricted ? 'disabled' : ''}>
           ${deviceIconSvg(d.type, d.isThisBrowser)}
           <span class="sp-device-info">
             <span class="sp-device-name">${escapeHtml(d.isThisBrowser ? 'WrenDash' : d.name)}</span>
@@ -1091,11 +1094,10 @@ export class SpotifyController {
         `<div class="sp-device-section-label">${active.length ? 'Select another device' : 'Available devices'}</div>`
       );
       parts.push(others.map((d) => renderDev(d, false)).join(''));
-    } else {
-      parts.push(
-        '<div class="sp-device-empty">Open Spotify on another device (phone, desktop, speaker) and click ↻ to switch there.</div>'
-      );
     }
+    parts.push(
+      '<div class="sp-device-empty">Missing a Sonos/SYMFONISK or Cast speaker? Spotify’s Web API hides local-network speakers until active in the <a href="https://open.spotify.com" target="_blank" rel="noopener noreferrer" class="btn-link">Spotify app</a>.</div>'
+    );
     this.deviceList.innerHTML = parts.join('');
   }
 
